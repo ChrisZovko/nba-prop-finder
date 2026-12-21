@@ -159,6 +159,7 @@ def main() -> None:
         raise SystemExit("No prices came back, so the old board was kept.")
     stamp = now.strftime("%A, %B %-d at %-I:%M %p ET")
     models = model.load(str(ROOT / "params.json"))
+    models = grade.match_ladders(prices, models)
     injuries = fetch_injuries()
     out = board.expected_out(games, injuries)
     learned = learned_projections(games, today, date, out)

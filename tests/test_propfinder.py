@@ -309,3 +309,30 @@ def test_site_starts_from_the_trained_projection() -> None:
         "return E.project(d,p,'PTS',[]).mean"
     )
     assert run_js(body, data) == pytest.approx(7.25)
+
+
+def test_curve_is_learned_from_the_books_ladder() -> None:
+    """With an even cut the fitted spread returns to the true one."""
+    truth, cut = 2.4, 0.02
+    prices = []
+    for pid in range(12):
+        mean = 12.0 + pid
+        for target in range(6, 40, 2):
+            chance = float(model.tail(np.array([mean]), truth, target)[0])
+            if not 0.04 < chance < 0.94:
+                continue
+            need = chance + cut
+            price = round(100 / need - 100)
+            if need > 0.5:
+                price = -round(100 * need / (1 - need))
+            prices.append(odds.Price(1, pid, "PTS", target, price, None, "X"))
+        middle = int(mean)
+        fair = float(model.tail(np.array([mean]), truth, middle)[0])
+        sides = [
+            -round(100 * q / (1 - q)) if q > 0.5 else round(100 / q - 100)
+            for q in (fair, 1 - fair)
+        ]
+        prices.append(odds.Price(1, pid, "PTS", middle, *sides, "X"))
+    fitted = grade.match_ladders(prices, MODELS)
+    assert fitted["PTS"].ladder == pytest.approx(truth, abs=0.15)
+    assert fitted["REB"].ladder == MODELS["REB"].spread

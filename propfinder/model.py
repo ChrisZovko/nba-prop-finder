@@ -48,6 +48,12 @@ class StatModel:
     curve: float
     history: float
     offset: float
+    book_spread: float = 0.0
+
+    @property
+    def ladder(self) -> float:
+        """Spread that matches the book's own ladder, once measured."""
+        return self.book_spread or self.spread
 
 
 def room(recent: np.ndarray) -> np.ndarray:

@@ -94,6 +94,9 @@
     return { mean, mins, base, form, minutes, opponent, home, tired, mates };
   }
 
+  /* The spread measured from the book's own ladder, when there was one. */
+  const ladder = m => m.book_spread || m.spread;
+
   /* The book's own expected value, read from its most balanced price. */
   function bookMeans(board, lines) {
     const best = new Map();
@@ -109,7 +112,7 @@
     const means = new Map();
     for (const [key, b] of best) {
       const stat = key.replace(/^\d+/, '');
-      const mean = solveMean(b.fair, board.models[stat].spread, b.k);
+      const mean = solveMean(b.fair, ladder(board.models[stat]), b.k);
       means.set(key, { mean, k: b.k, fair: b.fair, two: b.two });
     }
     return means;
@@ -142,7 +145,7 @@
       const hits = values.filter(v => v >= k).length, n = values.length;
       const stats = modelChance(m, proj.mean, k, hits, n);
       const market = books.get(key);
-      const fair = market ? tail(market.mean, m.spread, k) : null;
+      const fair = market ? tail(market.mean, ladder(m), k) : null;
       const est = fair == null ? stats : blend(stats, fair, opts.weight);
       for (const [side, price] of [['over', over], ['under', under]]) {
         if (price == null) continue;
