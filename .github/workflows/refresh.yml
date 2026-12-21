@@ -30,6 +30,8 @@ jobs:
           git config user.email "actions@users.noreply.github.com"
           git add archive
           git diff --cached --quiet || (git commit -m "Archive prices" && git pull --rebase --autostash && git push)
+      - name: Load the newest code in every browser
+        run: sed -i "s/engine.js\"/engine.js?v=${GITHUB_SHA::8}\"/" web/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

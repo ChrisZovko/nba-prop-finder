@@ -263,7 +263,7 @@ $('filters').addEventListener('input',e=>{
 $('parlay').addEventListener('change',e=>{if(e.target.id==='stake')S.stake=Math.max(0,+e.target.value||0);if(e.target.id==='payout')S.payout=e.target.value;drawParlay()});
 $('bets').addEventListener('change',e=>{const d=e.target.dataset,b=S.bets.find(x=>x.id===(d.result||d.stake));if(!b)return;store.save({...b,...(d.result?{status:e.target.value}:{stake:Math.max(0,+e.target.value||0)})}).catch(()=>toast('Could not save that change'))});
 store=localStore;
-fetch('data.json').then(r=>{if(!r.ok)throw Error(r.status);return r.json()}).then(j=>{
+fetch('data.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw Error(r.status);return r.json()}).then(j=>{
   B=j;byId=new Map(B.players.map(p=>[p.id,p]));
   const old=local.get('filters2',null);S.f=fresh();if(old)S.f={...S.f,...old,text:'',game:'all',weight:S.f.weight};S.flips=local.get('flips-'+B.date,{});S.bets=local.get('bets',[]);
   const day=new Date(B.date+'T12:00:00').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'});
