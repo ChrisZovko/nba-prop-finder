@@ -1,0 +1,37 @@
+name: Refresh board
+on:
+  workflow_dispatch:
+  schedule:
+    # Every half hour from 11 AM to 11 PM Eastern (UTC, standard time).
+    - cron: "7,37 16-23 * * *"
+    - cron: "7,37 0-4 * * *"
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency: refresh
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m propfinder.refresh
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+      - name: Keep the price archive
+        run: |
+          git config user.name "prop finder"
+          git config user.email "actions@users.noreply.github.com"
+          git add archive
+          git diff --cached --quiet || (git commit -m "Archive prices" && git pull --rebase && git push)
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - uses: actions/deploy-pages@v4
