@@ -1,6 +1,10 @@
 name: Refresh board
 on:
   workflow_dispatch:
+  # New code goes live by itself. Saved prices alone do not count.
+  push:
+    branches: [main]
+    paths-ignore: ["archive/**", "rules.json", "README.md"]
   schedule:
     # Every half hour from 7 AM to 1 AM Eastern (UTC, standard time).
     - cron: "13,43 12-23 * * *"
