@@ -8,7 +8,7 @@ const PRESETS={best:{sort:'gap',kind:'all',side:'all',chance:0,rate:0,gap:-10,lo
 const PAGE=30;
 const fresh=()=>({...PRESETS.best,preset:'best',text:'',game:'all',stats:[],weight:B?Math.round(E.ownShare(B.weights)*100):50,started:true});
 let B,byId,store;
-const S={f:fresh(),flips:{},prices:{},slip:[],bets:[],show:PAGE,tab:'slips',rows:[],stake:10,payout:'',mine:null,boost:0,bank:500,picks:[],setup:false,legs:null,kind:'flex',more:12};
+const S={f:fresh(),flips:{},prices:{},slip:[],bets:[],show:PAGE,tab:'slips',rows:[],stake:10,payout:'',mine:null,boost:0,bank:500,picks:[],setup:false,legs:null,kind:'flex',more:12,moved:{}};
 const BOOSTS=[0,10,20,25,30,33,40,50,100];
 const local={get(k,d){try{return JSON.parse(localStorage.getItem('pf-'+k))??d}catch{return d}},set(k,v){try{localStorage.setItem('pf-'+k,JSON.stringify(v))}catch{}}};
 const pct=x=>Math.round(x*100)+'%',pts=x=>{const v=(x*100).toFixed(1).replace(/^-0\.0$/,'0.0');return(+v>0?'+':'')+v},odd=a=>(a>0?'+':'')+a,money=x=>(x<0?'-$':'$')+Math.abs(x).toFixed(2);
@@ -140,7 +140,10 @@ function track(legs,price,chance){
 }
 /* ---------------- PrizePicks ---------------- */
 const P=()=>B.pickem,legId=x=>x.pid+'|'+x.stat;
-const slipLegs=()=>(S.legs||[]).map(id=>P().picks.find(x=>legId(x)===id)).filter(Boolean);
+/* Every pick at the line in the person's app, when they have typed one in. */
+const atLine=x=>{const to=S.moved[legId(x)];return to==null||to===x.line?{...x,keep:true}:{...x,line:to,...E.rateLine(P(),x,to)}};
+const picksNow=()=>P().picks.map(atLine);
+const slipLegs=()=>{const all=picksNow();return(S.legs||[]).map(id=>all.find(x=>legId(x)===id)).filter(Boolean)};
 const table=(size,kind=S.kind)=>E.payTable(P(),kind,size);
 const slipRating=()=>{const c=slipLegs().map(x=>x.chance);return E.rateSlip(c,table(c.length)||{},S.bank)};
 /* The chance each pick needs for a slip to break even over time. */
@@ -149,20 +152,20 @@ function needed(size,kind){
   for(let i=0;i<30;i++){const m=(lo+hi)/2;if(E.rateSlip(Array(size).fill(m),t,1).back<1)lo=m;else hi=m}
   return hi;
 }
-const openPicks=()=>P().picks.filter(x=>{const g=P().games.find(g=>g.id===x.game);return g&&!started(g)});
+const openPicks=()=>picksNow().filter(x=>{const g=P().games.find(g=>g.id===x.game);return g&&!started(g)});
 /* Picks already in one of today's tracked slips are not suggested twice. */
 const usedToday=()=>new Set(S.bets.filter(b=>b.kind&&b.date===B.date).flatMap(b=>b.legs.map(l=>l.pid+'|'+l.stat)));
 function fill(){
-  const used=usedToday(),left=openPicks().filter(x=>!used.has(legId(x)));
+  const used=usedToday(),left=openPicks().filter(x=>x.keep&&!used.has(legId(x)));
   S.legs=E.fillSlip(left,P().size).map(legId);if(S.legs.length&&!table(S.legs.length))S.kind='power';
 }
 function slipCard(){
   const legs=slipLegs(),n=legs.length,t=table(n),r=slipRating(),games=new Set(legs.map(x=>x.game)).size;
   const head=`<div class="top"><h3>Your slip${n?`, ${n} ${n===1?'pick':'picks'}`:''}</h3><div class="row" style="flex-wrap:nowrap"><button data-kind="flex" aria-pressed="${S.kind==='flex'}">Flex</button><button data-kind="power" aria-pressed="${S.kind==='power'}">Power</button></div></div>`;
-  const rows=legs.map(x=>`<div class="leg"><div><b>${esc(x.name)}</b><br>${x.side==='more'?'More':'Less'} than ${x.line} ${NAMES[x.stat]} <small>${pct(x.chance)}</small></div><button data-leg="${legId(x)}">Remove</button></div>`).join('');
+  const rows=legs.map(x=>`<div class="leg"><div><b>${esc(x.name)}</b><br>${x.side==='more'?'More':'Less'} than <input class="inline" data-line="${legId(x)}" type="number" step="0.5" min="0" inputmode="decimal" aria-label="Line for ${esc(x.name)}" value="${x.line}"> ${NAMES[x.stat]} ${x.keep?`<small>${pct(x.chance)}</small>`:`<span class="warn">Only ${pct(x.chance)}. Swap this one out.</span>`}</div><button data-leg="${legId(x)}">Remove</button></div>`).join('');
   if(!t)return `<div class="card" id="slip">${head}${rows}<p class="s">${n>6?'PrizePicks stops at 6 picks.':`Pick ${S.kind==='flex'?'3':'2'} to 6 players from the list below.`}</p><button data-fill>Fill with the best ${P().size}</button></div>`;
   const pays=Object.entries(t).sort((a,b)=>b[0]-a[0]).map(([k,v])=>`${k} of ${n} pays ${v}x`).join(', ');
-  return `<div class="card" id="slip">${head}<div>${rows}</div><div class="stats"><div><div class="big ${r.back>1?'up':''}">$${r.back.toFixed(2)}</div><small>average back per $1</small></div><div><div class="big">${pct(r.profit)}</div><small>chance to profit</small></div><div><div class="big">${(r.all*100).toFixed(1)}%</div><small>all ${n} hit</small></div></div>
+  return `<div class="card" id="slip">${head}<div>${rows}</div><p class="s">Different line in your app? Tap the number and change it.</p><div class="stats"><div><div class="big ${r.back>1?'up':''}">$${r.back.toFixed(2)}</div><small>average back per $1</small></div><div><div class="big">${pct(r.profit)}</div><small>chance to profit</small></div><div><div class="big">${(r.all*100).toFixed(1)}%</div><small>all ${n} hit</small></div></div>
 <p class="s">${pays}. ${games<n?'Some picks share a game, and PrizePicks may pay less for that. ':''}Check that your app shows the same payouts.</p>
 <div class="grid"><label>Entry in dollars<input id="slipstake" type="number" min="1" step="1" inputmode="decimal" value="${r.stake||1}"></label></div><div class="row"><button data-fill>Best ${P().size}</button><button class="main" data-trackslip>Track this slip</button></div></div>`;
 }
@@ -171,9 +174,9 @@ function tiny(x){
   return `<div class="games" role="img" aria-label="Last ${x.values.length} games">${x.values.map(v=>`<i class="${(x.side==='more'?v>x.line:v<x.line)?'hit':''}" style="height:${Math.max(3,v/top*100)}%" title="${v}"></i>`).join('')}<u style="bottom:${x.line/top*100}%"></u></div>`;
 }
 function pickCard(x){
-  const g=P().games.find(g=>g.id===x.game),home=x.team===g.home,on=(S.legs||[]).includes(legId(x)),out=B.players.length?outFor(x.team).filter(m=>m.id!==x.pid).slice(0,2).map(last):[];
-  return `<article class="card"><div class="top"><div><div class="pick">${x.side==='more'?'More':'Less'} than ${x.line}</div><div>${NAMES[x.stat]}${APP_NAMES[x.stat]?` <small>("${APP_NAMES[x.stat]}")</small>`:''}</div><div><b>${esc(x.name)}</b></div><small>${esc(x.team)} ${home?'vs':'at'} ${esc(home?g.away:g.home)}, ${when(g)}</small></div><div class="side"><div class="price">${pct(x.chance)}</div><small>chance</small></div></div>
-${tiny(x)}<p class="s">We expect ${x.mean}. He averages ${x.average}, and this would have hit in ${x.last[0]} of his last ${x.last[1]} games.${out.length?` ${esc(out.join(' and '))} out tonight.`:''}</p>
+  const ten=x.values.slice(-10),g=P().games.find(g=>g.id===x.game),home=x.team===g.home,on=(S.legs||[]).includes(legId(x)),out=B.players.length?outFor(x.team).filter(m=>m.id!==x.pid).slice(0,2).map(last):[];
+  return `<article class="card"><div class="top"><div><div class="pick">${x.side==='more'?'More':'Less'} than ${x.line}</div><div>${NAMES[x.stat]}${APP_NAMES[x.stat]?` <small>("${APP_NAMES[x.stat]}")</small>`:''}</div><div><b>${esc(x.name)}</b></div><small>${esc(x.team)} ${home?'vs':'at'} ${esc(home?g.away:g.home)}, ${when(g)}</small></div><div class="side"><div class="price">${pct(x.chance)}</div><small>${x.keep?'chance':'too low now'}</small></div></div>
+${tiny(x)}<p class="s">We expect ${x.mean}. He averages ${x.average}, and this would have hit in ${ten.filter(v=>x.side==='more'?v>x.line:v<x.line).length} of his last ${ten.length} games.${out.length?` ${esc(out.join(' and '))} out tonight.`:''}</p>
 <button data-leg="${legId(x)}" class="${on?'':'main'}" aria-pressed="${on}">${on?'In your slip':'Add to slip'}</button></article>`;
 }
 function slipRecord(){
@@ -196,6 +199,23 @@ function underWay(){
 }
 const installed=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone;
 const addToHome=()=>/iphone|ipad/i.test(navigator.userAgent)&&!installed()&&!local.get('homehint',0)?'<div class="note row" style="align-items:center"><span style="flex:3">Want this as an app? Tap Share, then "Add to Home Screen".</span><button data-hidehint>Got it</button></div>':'';
+/* ---------------- Games ---------------- */
+const BOX=['Min','Pts','Reb','Ast','3s','Stl','Blk','TO'];
+const short=n=>{const w=n.split(' ');return w.length>1?w[0][0]+'. '+w.slice(1).join(' '):n};
+const lead=(g,m)=>Math.abs(m)<.5?'even':`${m>0?g.home:g.away} by ${Math.abs(m).toFixed(1)}`;
+function boxTable(team,rows){
+  return rows.length?`<div class="box"><table><thead><tr><th>${esc(team)}</th>${BOX.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(([,n,...v])=>`<tr><td>${esc(short(n))}</td>${v.map((x,i)=>`<td>${i?x.toFixed(1):Math.round(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'';
+}
+function gameCard(g){
+  const c=g.call,up=c.win>=.5,win=pct(up?c.win:1-c.win);
+  return `<article class="card"><small>${esc(g.away)} at ${esc(g.home)}, ${when(g)}</small><div class="score"><div><b>${esc(g.away)}</b><div class="big">${Math.round(c.away)}</div></div><div><b>${esc(g.home)}</b><div class="big">${Math.round(c.home)}</div></div></div>
+<div class="split" aria-hidden="true"><i class="${up?'':'ahead'}" style="flex:${1-c.win}"></i><i class="${up?'ahead':''}" style="flex:${c.win}"></i></div><p><b>${esc(up?g.home:g.away)}</b> wins ${win} of the time.</p>
+<p class="s">${c.books?`Books: ${esc(lead(g,c.books[0]))}, ${c.books[1]} points in all. `:'No line posted yet. '}Our model alone: ${esc(lead(g,c.ours[0]))}, ${Math.round(c.ours[1])} points.</p>
+<details><summary>Projected box score</summary>${g.box.map((rows,i)=>boxTable(i?g.home:g.away,rows)).join('')}<p class="s">Averages for each player if he suits up, so a team's lines add up to a bit more than its score.</p></details></article>`;
+}
+function drawGames(){
+  $('games').innerHTML=`<h2>Games</h2><p>The likely score of every game, and a box score for everyone expected to play.</p><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,380px),1fr))">${B.outlook.map(gameCard).join('')||'<p class="note">No games today.</p>'}</div>${SURE.games}`;
+}
 const M=()=>B?.market;
 const line=x=>`${x.side==='over'?'Over':'Under'} ${x.line} ${NAMES[x.stat]}`;
 const am=d=>odd(E.american(d));
@@ -229,8 +249,8 @@ function drawBest(){
 <p class="s">Prices collected ${new Date(M().taken).toLocaleString('en-US',{weekday:'long',hour:'numeric',minute:'2-digit',timeZone:'America/New_York'})} ET, from ${esc(names)}. They move, so check your app before betting.</p>
 <h3 style="margin-top:10px">Paper record</h3>${record()}${SURE.best}`;
 }
-const draw=()=>({slips:drawSlips,best:drawBest,board:drawBoard,parlay:drawParlay,lineups:drawLineups,bets:drawBets})[S.tab]();
-function go(t){if(!B)return;S.tab=t;const at=t==='parlay'||t==='lineups'?'board':t;for(const s of['slips','best','board','parlay','lineups','bets'])$(s).hidden=s!==t;for(const b of $('tabs').children)b.setAttribute('aria-pressed',b.dataset.tab===at);draw();scrollTo(0,0)}
+const draw=()=>({slips:drawSlips,best:drawBest,games:drawGames,board:drawBoard,parlay:drawParlay,lineups:drawLineups,bets:drawBets})[S.tab]();
+function go(t){if(!B)return;S.tab=t;const at=t==='parlay'||t==='lineups'?'board':t;for(const s of['slips','best','games','board','parlay','lineups','bets'])$(s).hidden=s!==t;for(const b of $('tabs').children)b.setAttribute('aria-pressed',b.dataset.tab===at);draw();scrollTo(0,0)}
 const localStore={note:'Private to you, and saved in this browser.',async save(b){S.bets=[b,...S.bets.filter(x=>x.id!==b.id)];local.set('bets',S.bets);if(S.tab==='bets')drawBets()},async remove(id){S.bets=S.bets.filter(x=>x.id!==id);local.set('bets',S.bets);drawBets()}};
 async function connect(){
   try{const c=self.claude;if(!c?.use)return;const[db,user]=await Promise.all([c.use('db'),c.use('user')]);if(!db||!user)return;const id=await user.id();if(!id)return;
@@ -277,6 +297,7 @@ $('filters').addEventListener('input',e=>{
   if(!['text','game','weight','started'].includes(k))S.f.preset='';
   if(k==='weight')rescore();S.show=PAGE;labels();save();drawBoard();
 });
+$('slips').addEventListener('change',e=>{const id=e.target.dataset.line,v=+e.target.value;if(!id)return;if(!(v>=0)||e.target.value==='')return drawSlips();S.moved[id]=Math.round(v*2)/2;local.set('moved-'+B.date,S.moved);drawSlips()});
 $('best').addEventListener('toggle',e=>{if(e.target.id==='setup')S.setup=e.target.open},true);
 $('best').addEventListener('change',e=>{if(e.target.id==='boost')S.boost=+e.target.value;else if(e.target.id==='bank'){S.bank=Math.max(10,+e.target.value||10);local.set('bank',S.bank)}else return;drawBest()});
 $('parlay').addEventListener('change',e=>{if(e.target.id==='stake')S.stake=Math.max(0,+e.target.value||0);if(e.target.id==='payout')S.payout=e.target.value;drawParlay()});
@@ -289,13 +310,13 @@ async function load(tries){
 }
 load(5).then(j=>{
   B=j;byId=new Map(B.players.map(p=>[p.id,p]));
-  const old=local.get('filters2',null);S.f=fresh();if(old)S.f={...S.f,...old,text:'',game:'all',weight:S.f.weight};S.flips=local.get('flips-'+B.date,{});S.bets=local.get('bets',[]);S.bank=local.get('bank',500);
+  const old=local.get('filters2',null);S.f=fresh();if(old)S.f={...S.f,...old,text:'',game:'all',weight:S.f.weight};S.flips=local.get('flips-'+B.date,{});S.moved=local.get('moved-'+B.date,{});S.bets=local.get('bets',[]);S.bank=local.get('bank',500);
   if(M()){const all=M().venues.map(v=>v[0]);S.mine=local.get('mine',all).filter(v=>all.includes(v))}
   const day=new Date(B.date+'T12:00:00').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'});
   $('title').textContent=day.split(',')[0]+"'s props";$('lead').textContent=`${day.split(', ')[1]}. ${B.games.length} ${B.games.length===1?'game':'games'}, ${(B.lines.length+P().lines).toLocaleString()} lines checked.`;$('pricenote').textContent=B.oddsNote;
   $('trustnote').textContent=`Our model counts for ${Math.round(E.ownShare(B.weights)*100)}% and the books for the rest. That split is learned from results and updates every day.`;$('f-game').innerHTML='<option value="all">All games</option>'+B.games.map(g=>`<option value="${g.id}">${esc(g.away)} at ${esc(g.home)}, ${clock(g)}</option>`).join('');
   $('f-stats').innerHTML=B.stats.filter(s=>B.lines.some(l=>l[1]===s)).map(s=>`<button data-stat="${s}" style="flex:none">${NAMES[s]}</button>`).join('');
-  rescore();syncFilters();drawParlay();const openTab=location.hash.slice(1);go(['slips','best','board','bets'].includes(openTab)?openTab:'slips');connect();
+  rescore();syncFilters();drawParlay();const openTab=location.hash.slice(1);go(['slips','best','games','board','bets'].includes(openTab)?openTab:'slips');connect();
   if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 }).catch(e=>{$('lead').textContent='The board did not load. Refresh to try again.';console.error(e)});
 addEventListener('claude:export',e=>e.detail.setRows('#cards',visible().map(r=>({Player:r.p.name,Bet:pick(r),Price:odd(r.price),Chance:pct(r.chance),Needs:pct(r.need),Gap:pts(r.gap),Season:`${r.hits} of ${r.n}`}))));

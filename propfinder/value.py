@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from propfinder import evidence, feeds, learner, market, odds, paper, pickem
@@ -28,7 +27,6 @@ from propfinder.stats import SUMS, add_up
 LOG = logging.getLogger("propfinder")
 AMERICAN_EVEN = 2.0
 ESPN_BOOK = "draftkings"
-LAST_GAMES = 10
 CHART_GAMES = 20
 
 Player = tuple[int, int]
@@ -274,19 +272,21 @@ def rate_offers(
 
 
 def facts(
-    picks: list[pickem.Rated], box: pd.DataFrame
+    picks: list[pickem.Rated],
+    box: pd.DataFrame,
+    means: dict[Player, dict[str, float]],
+    rules: Rules,
 ) -> dict[tuple[int, str], dict]:
-    """How often each pick would have landed this season."""
+    """This season's results, and the curve to use if a line moves."""
     out = {}
     for pick in picks:
         o = pick.offer
         values = box.loc[box.pid == o.pid, o.stat].to_numpy(float)
-        won = values > o.line if pick.side == pickem.MORE else values < o.line
+        minutes = means[o.game_id, o.pid]["MIN"]
+        spread = rules.evidence.spread(o.stat, pick.mean, minutes)
         out[o.pid, o.stat] = {
+            "curve": [round(pick.mean, 4), round(spread, 4)],
             "average": round(float(values.mean()), 1),
-            "games": len(values),
-            "hits": int(won.sum()),
-            "last": [int(won[-LAST_GAMES:].sum()), len(won[-LAST_GAMES:])],
             "values": values[-CHART_GAMES:].astype(int).tolist(),
         }
     return out
@@ -359,7 +359,10 @@ def scan(
         "record": paper.summary(bets),
         "recent": paper.recent(bets),
     }
-    slips = pickem.pack(chosen, names, facts(chosen, season.box), now) | {
+    known = facts(chosen, season.box, means, rules)
+    slips = pickem.pack(chosen, names, known, now) | {
+        "rule": rules.pickem.named(),
+        "shown": rules.shown.named(),
         "games": slate.games,
         "record": pickem.summary(picks),
         "recent": pickem.recent(picks),
@@ -427,10 +430,3 @@ def describe(
         ],
         "prices": prices,
     }
-
-
-def rule_weights(rules: Rules) -> dict[str, float]:
-    """How much our number and the books' count, for the site."""
-    spots = {name: n for n, name in enumerate(rules.books.names)}
-    weights = np.round(rules.books.weights, 4)
-    return {name: float(weights[n]) for name, n in spots.items()}

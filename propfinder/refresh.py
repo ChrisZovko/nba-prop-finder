@@ -21,11 +21,13 @@ import pandas as pd
 
 from propfinder import (
     board,
+    games as scores,
     history,
     ladders,
     memory,
     model,
     odds,
+    outlook,
     projector,
     tonight,
     value,
@@ -132,23 +134,34 @@ def upcoming(schedule: pd.DataFrame, date: str, now: datetime) -> Days:
 
 def project_days(
     season: Season, dates: list[str], today: str, out: set[int]
-) -> dict[value.Player, dict[str, float]]:
-    """Project everyone who should play on the dates given."""
+) -> tuple[dict[value.Player, dict[str, float]], dict[int, scores.Call]]:
+    """Project every player and every score on the dates given."""
     folder = ROOT / "models"
     store = memory.load_memory(folder / "memory.npz")
-    tonight.replay(store, season.rows, today)
+    caller = scores.load(folder / "games.npz")
+    tonight.replay(store, caller.ratings, season.rows, today)
     models = projector.load(folder)
     means: dict[value.Player, dict[str, float]] = {}
+    calls: dict[int, scores.Call] = {}
     for date in dates:
-        games = tonight.fixtures(season.schedule, date)
-        lines = {g.game_id: tonight.fetch_line(g.game_id) for g in games}
+        fixtures = tonight.fixtures(season.schedule, date)
+        lines = {g.game_id: tonight.fetch_line(g.game_id) for g in fixtures}
         known = sum(not math.isnan(spread) for spread, _ in lines.values())
         LOG.info(
-            "%s: betting lines for %d of %d games", date, known, len(games)
+            "%s: betting lines for %d of %d games", date, known, len(lines)
         )
-        table = tonight.describe(store, games, out, lines)
-        means |= tonight.project(models, table)
-    return means
+        pairs = tonight.matchups(store, fixtures, out)
+        means |= tonight.project(models, tonight.describe(store, pairs, lines))
+        for pair in pairs:
+            game = pair.fixture.game_id
+            calls[game] = caller.call(
+                store,
+                pair.game,
+                pair.spots,
+                lines[game],
+                pair.fixture.neutral,
+            )
+    return means, calls
 
 
 def make_slate(
@@ -213,7 +226,7 @@ def build_board(
     notes = {
         "oddsNote": f"Prices collected {stamp}.",
         "injuryNote": f"ESPN injury list, collected {stamp}.",
-        "weights": value.rule_weights(rules),
+        "weights": rules.books.named(),
         **blocks,
     }
     models = ladders.match_ladders(
@@ -244,19 +257,18 @@ def main() -> None:
     days = upcoming(season.schedule, date, now)
     today = board.slate(season.schedule, date)
     wanted = [date, *(day for day, found in days[1:] if found)]
-    means = project_days(season, wanted, date, out)
+    means, calls = project_days(season, wanted, date, out)
     espn = espn_prices(today)
     finished = season.schedule[season.schedule.status_type_completed]
+    record = value.Season(
+        history.tidy(season.rows), set(finished.game_id.astype(int))
+    )
     scanned = value.scan(
-        make_slate(season.schedule, days, means),
-        value.Season(
-            history.tidy(season.rows), set(finished.game_id.astype(int))
-        ),
-        espn,
-        ROOT,
-        now,
+        make_slate(season.schedule, days, means), record, espn, ROOT, now
     )
     data = build_board(season, date, now, injuries, scanned, espn)
+    called = [g for day in wanted for g in board.slate(season.schedule, day)]
+    data["outlook"] = outlook.pack(called, calls, scanned[2], record.names())
     board.save(data, str(ROOT / "web" / "data.json"))
     LOG.info(
         "%d games, %d lines, %d PrizePicks picks",

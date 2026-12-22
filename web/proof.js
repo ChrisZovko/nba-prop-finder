@@ -10,6 +10,11 @@ const SURE = {
 <li><b>Not checked:</b> whether Less was open on every line, and whether your state pays the standard amounts. Look at both in the app before you enter.</li>
 <li><b>Limits:</b> PrizePicks often shrinks the entries of people who keep winning, sometimes to $5 a slip.</li></ul>
 <p>Never bet money you need.</p></details>`,
+  games: `<details open><summary>How good are these calls?</summary>
+<ul class="list">
+<li><b>Close to the best there is:</b> on 7,758 games since 2020-21 our own model missed the final margin by 10.8 points on average. Closing lines missed by 10.6.</li>
+<li><b>Winners:</b> it picked 66.6% of them, and closing lines picked 67.8%. When this page gives a team 70%, that team wins about 70% of the time.</li>
+<li><b>Not for betting:</b> betting spreads and totals where we disagreed with the line lost money in our tests. The score above leans 90% on the books for that reason.</li></ul></details>`,
   best: `<details open><summary>How sure are we?</summary>
 <p>We replayed this season's 8:45 AM prices, using only what was known each morning.</p>
 <ul class="list">

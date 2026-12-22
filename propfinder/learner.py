@@ -66,6 +66,11 @@ class Learner:
             now = now + np.linalg.solve(bend, pull - sure @ (now - start))
         self.weights, self.certainty = now, bend
 
+    def named(self) -> dict[str, float]:
+        """Weights by name, for the site."""
+        rounded = np.round(self.weights, 4).tolist()
+        return dict(zip(self.names, rounded))
+
     def pack(self) -> dict:
         """Shape for a JSON file."""
         return {

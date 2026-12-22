@@ -245,6 +245,20 @@
 
   /* ---- PrizePicks slips. Mirrors propfinder/pickem.py. ---- */
 
+  /* Rate a pick again when its line has moved: the better side, its chance,
+     and whether it still clears the bar. Exact ties are left out. */
+  function rateLine(rules, pick, line) {
+    const [mean, spread] = pick.curve, [good, breakEven, strongest] = rules.bar;
+    const above = tail(mean, spread, Math.floor(line) + 1);
+    const below = 1 - tail(mean, spread, Math.ceil(line));
+    const score = logit(below / (above + below)), w = rules.rule;
+    const less = sigmoid(w.side + w.score * score + w[pick.stat] + w[`score ${pick.stat}`] * score);
+    const raw = Math.max(less, 1 - less);
+    const honest = sigmoid(rules.shown.one + rules.shown.score * logit(Math.min(raw, strongest)));
+    const keep = raw >= good && honest >= breakEven;
+    return { side: less >= 0.5 ? 'less' : 'more', chance: keep ? honest : Math.min(raw, honest), keep };
+  }
+
   /* Chance of exactly 0, 1, 2 and so on of the picks landing. */
   const hitCounts = chances => chances.reduce((spread, p) =>
     [...spread, 0].map((x, n) => x * (1 - p) + (n ? spread[n - 1] * p : 0)), [1]);
@@ -296,7 +310,7 @@
   const api = {
     priceMarket, bestPicks, boostPicks, stakeFor, boosted, listedOut, projectSimple, implied, decimal, american,
     tail, solveMean, weigh, ownShare, project, projectMinutes, score, splits, settle, value,
-    hitCounts, payTable, rateSlip, fillSlip, settleSlip,
+    rateLine, hitCounts, payTable, rateSlip, fillSlip, settleSlip,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Engine = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -269,7 +269,7 @@ def test_all_lines_and_best_bets_agree() -> None:
     want = market.chance_at(found, 22.5, RULES.books)
     body = "return E.weigh(d.w,'PTS',E.tail(d.m,d.s,23),E.tail(d.b,d.c,23))"
     data = {
-        "w": value.rule_weights(RULES),
+        "w": RULES.books.named(),
         "m": found.mine,
         "s": found.spread,
         "b": found.median,

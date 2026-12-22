@@ -294,8 +294,8 @@ def write_down(
         )
     if not rows:
         return log
-    fresh = pd.DataFrame(rows, columns=list(COLUMNS))
-    return pd.concat([log, fresh], ignore_index=True) if len(log) else fresh
+    added = pd.DataFrame(rows, columns=list(COLUMNS))
+    return pd.concat([log, added], ignore_index=True) if len(log) else added
 
 
 def outcome(side: str, line: float, actual: float) -> float | None:
@@ -450,6 +450,7 @@ def pack(
         "power": POWER,
         "flex": FLEX,
         "size": SLIP,
+        "bar": [GOOD, BREAK_EVEN, STRONGEST],
         "seen": seen,
         "taken": now.isoformat(timespec="minutes"),
     }

@@ -90,7 +90,8 @@ def test_tonights_inputs_match_training_inputs(tmp_path: Path) -> None:
     ).assign(pid=game.players)
     date = str(final.game_date.iloc[0])[:10]
     fixture = tonight.Fixture(int(final.game_id.iloc[0]), date, 2027, 1, 2)
-    live = tonight.describe(store, [fixture], out, {})
+    pairs = tonight.matchups(store, [fixture], out)
+    live = tonight.describe(store, pairs, {})
     both = trained.set_index("pid").loc[live.pid]
     names = memory.feature_names()
     np.testing.assert_allclose(

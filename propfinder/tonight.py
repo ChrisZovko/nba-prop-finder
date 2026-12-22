@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from propfinder import history, memory, odds
+from propfinder.games import Ratings
 from propfinder.memory import EPOCH, Memory
 from propfinder.projector import Projector, complete
 from propfinder.records import NAMES, Game
@@ -28,14 +29,26 @@ class Fixture:
     season: int
     home: int
     away: int
+    neutral: bool = False
 
 
-def replay(store: Memory, season: pd.DataFrame, before: str) -> Memory:
-    """Bring a saved memory up to date with this season's games."""
+@dataclass(frozen=True)
+class Matchup:
+    """A fixture, with the players expected to suit up for each team."""
+
+    fixture: Fixture
+    game: Game
+    spots: tuple[np.ndarray, np.ndarray]
+
+
+def replay(
+    store: Memory, ratings: Ratings, season: pd.DataFrame, before: str
+) -> None:
+    """Bring what was saved up to date with this season's games."""
     days = pd.to_datetime(season.game_date).dt.strftime("%Y-%m-%d")
     for _, game in history.each_game(season[days < before]):
+        ratings.observe(store, game)
         store.observe(game)
-    return store
 
 
 def fixtures(schedule: pd.DataFrame, date: str) -> list[Fixture]:
@@ -48,6 +61,7 @@ def fixtures(schedule: pd.DataFrame, date: str) -> list[Fixture]:
             int(r.season),
             int(r.home_id),
             int(r.away_id),
+            bool(getattr(r, "neutral_site", False)),
         )
         for r in day.itertuples()
     ]
@@ -115,14 +129,11 @@ def _blank_game(
     )
 
 
-def describe(
-    store: Memory,
-    games: list[Fixture],
-    out: set[int],
-    lines: dict[int, tuple[float, float]],
-) -> pd.DataFrame:
-    """Build the models' inputs for a day's players, one row each."""
-    tables, facts = [], []
+def matchups(
+    store: Memory, games: list[Fixture], out: set[int]
+) -> list[Matchup]:
+    """Work out who should suit up in each game."""
+    found = []
     for fixture in games:
         pair = [fixture.home, fixture.away]
         for team in pair:
@@ -133,7 +144,20 @@ def describe(
             continue
         places = [store.players.position[s].astype(int) for s in spots]
         game = _blank_game(fixture, names, places)
-        tables.append(store.describe(game, (spots[0], spots[1])))
+        found.append(Matchup(fixture, game, (spots[0], spots[1])))
+    return found
+
+
+def describe(
+    store: Memory,
+    pairs: list[Matchup],
+    lines: dict[int, tuple[float, float]],
+) -> pd.DataFrame:
+    """Build the models' inputs for a day's players, one row each."""
+    tables, facts = [], []
+    for pair in pairs:
+        fixture, game = pair.fixture, pair.game
+        tables.append(store.describe(game, pair.spots))
         spread, total = lines.get(fixture.game_id, (np.nan, np.nan))
         facts.append(
             pd.DataFrame(

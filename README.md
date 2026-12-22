@@ -43,9 +43,14 @@ evenly over the month.
 5. **Picks.** `pickem.py` keeps each player's best PrizePicks line.
    `market.py` keeps sportsbook prices worth 3% or more, at most three per
    game, and stops five hours before tip-off (two on the exchanges).
-6. **Record.** Every pick shown is saved in `archive/` at the line or price it
-   had, then graded. If PrizePicks picks stop paying, the chances shown fall
+6. **Moved lines.** Lines change after the morning copy. Type the line your
+   app shows into the slip and its chance is worked out again.
+7. **Record.** Every pick is saved in `archive/` at the line or price it had,
+   then graded. PrizePicks picks count only if they were shown within four
+   hours of the line being seen. If they stop paying, the chances shown fall
    and the page empties itself.
+8. **Games.** `games.py` rates every team's offense, defense and pace, adds up
+   the players expected to suit up and calls the score.
 
 ## Does it work
 
@@ -94,8 +99,20 @@ The PrizePicks hit rate was 60% through mid-November, 58% in late November
 and 56.5% in December. That may be chance, but plan on less than the average.
 The sportsbook rule returned about 7% in each of those three stretches.
 
+**How good are the game calls?** On 7,758 games from the 2021 to 2026 seasons,
+each called with earlier seasons only:
+
+| | Our model alone | Closing line |
+|---|---|---|
+| Average miss, final margin | 10.8 points | 10.6 points |
+| Average miss, total points | 14.6 points | 14.2 points |
+| Picked the winner | 66.6% | 67.8% |
+
 **What did not work:** late prices, betting on our projection alone, chasing
-prices after they move, arbitrage, and Kalshi after its fee.
+prices after they move, arbitrage, and Kalshi after its fee. Betting spreads
+and totals lost 4% to 10% wherever we disagreed with the line. Putting
+PrizePicks picks from the same game together did not help either: 8,500 such
+pairs landed together no more often than chance.
 
 People who win this way often get their entry or bet sizes cut.
 
@@ -123,6 +140,7 @@ To retrain once a season, or after changing the inputs:
 | `propfinder/history.py`, `records.py`, `memory.py` | Box scores into inputs |
 | `propfinder/tonight.py`, `projector.py` | Projections for upcoming games |
 | `propfinder/train.py` | Retrains the models in `models/` |
+| `propfinder/games.py`, `outlook.py` | Scores, winners and the Games page |
 | `propfinder/evidence.py`, `learner.py` | Weighing us against the books |
 | `propfinder/pickem.py` | PrizePicks lines, slips and record |
 | `propfinder/market.py`, `paper.py` | Sportsbook picks and record |

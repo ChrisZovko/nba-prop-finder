@@ -20,15 +20,16 @@ import numpy as np
 import optax
 import pandas as pd
 
-from propfinder import history, memory, model, projector, tonight
+from propfinder import games, history, memory, model, projector, tonight
 from propfinder.features import build_rows, load_games
 from propfinder.memory import Memory
 from propfinder.projector import MOST_LIFT, TARGETS, Network, Projector
-from propfinder.records import COUNTS, NAMES
+from propfinder.records import COUNTS, NAMES, SPOT
 from propfinder.refresh import ROOT, SOURCE, download, season_for
 
 FIRST_SEASON, FIRST_LEARNED = 2012, 2013
 SEASON_FADE = 0.88
+SCORE_SHRINK = 100.0
 FEWEST_MINUTES, FEWEST_GAMES = 8.0, 1.0
 PLAYOFFS = 3
 MINUTE_ROUNDS, COUNT_ROUNDS = 450, 400
@@ -360,6 +361,34 @@ def fit(lessons: Lessons, likely: np.ndarray) -> Projector:
     return Projector(minutes, trees, network, league)
 
 
+def learn_scores(seasons: list[pd.DataFrame]) -> games.Caller:
+    """Replay every season again and fit the rules for final scores."""
+    store, ratings = Memory(), games.Ratings()
+    rows, scores, years = [], [], []
+    for season in seasons:
+        for _, game in history.each_game(season):
+            lineups = tonight.lineups(store, game)
+            inputs = games.describe(store, ratings, game, lineups)
+            points = [
+                game.counts[game.side == s, SPOT["PTS"]].sum()
+                for s in (game.home, 1 - game.home)
+            ]
+            if inputs is not None and min(points) > 0:
+                rows.append(inputs)
+                scores.append(points)
+                years.append(game.season)
+            ratings.observe(store, game)
+            store.observe(game)
+    home, away = np.array(scores).T
+    fade = SEASON_FADE ** (max(years) - np.array(years))
+    margin, total = (np.vstack(part) for part in zip(*rows))
+    return games.Caller(
+        games.fit(margin, home - away, fade, SCORE_SHRINK),
+        games.fit(total, home + away, fade, SCORE_SHRINK),
+        ratings,
+    )
+
+
 def what_if(last: int) -> dict[str, model.StatModel]:
     """Refit the simple model used when a person switches a player."""
     paths = [ROOT / "data" / f"box_{y}.parquet" for y in (last - 1, last)]
@@ -375,7 +404,9 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=ROOT / "models")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    lessons, store = gather(get_seasons(args.last), closing_lines())
+    seasons = get_seasons(args.last)
+    games.save(learn_scores(seasons), args.out / "games.npz")
+    lessons, store = gather(seasons, closing_lines())
     LOG.info("%d player-games to learn from", len(lessons.table))
     projector.save(fit(lessons, past_minutes(lessons)), args.out)
     memory.save_memory(store, args.out / "memory.npz")

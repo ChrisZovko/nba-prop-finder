@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 from conftest import run_js
 
-from propfinder import feeds, pickem
+from propfinder import feeds, pickem, value
 from propfinder.learner import Learner, unpack
 from propfinder.pickem import LESS, MORE, Offer, Rated
 
@@ -126,6 +126,37 @@ def test_slip_math_matches_between_python_and_site() -> None:
     assert 1 <= site[1]["stake"] <= 5
     assert pickem.pays([0.5466] * 6)["power"] == pytest.approx(1, abs=0.01)
     assert pickem.pays([0.5421] * 6)["flex"] == pytest.approx(1, abs=0.01)
+
+
+def test_a_moved_line_is_rated_the_same_way_on_the_site() -> None:
+    """Typing in a new line gives what the full scan would have said."""
+    rules = value.load_rules(Path(__file__).parents[1] / "rules.json")
+    site = {
+        "rule": rules.pickem.named(),
+        "shown": rules.shown.named(),
+        "bar": [pickem.GOOD, pickem.BREAK_EVEN, pickem.STRONGEST],
+    }
+    cases, want = [], []
+    for stat, mean, lines in (
+        ("PTS", 18.0, (8.5, 14.0, 17.5, 20.5, 27.5)),
+        ("AST", 4.1, (1.5, 4.0, 4.5, 7.5)),
+        ("STL", 1.1, (0.5, 1.0, 2.5)),
+    ):
+        curve = [mean, rules.evidence.spread(stat, mean, 33.0)]
+        for line in lines:
+            over = rules.evidence.chance_over(stat, mean, 33.0, line)
+            offer = Offer(5, 1, stat, line, "now")
+            numbers = {(5, 1, stat): (mean, 1 - over)}
+            both = pickem.rate([offer], numbers, rules.pickem)
+            kept = pickem.choose(both, rules.shown)
+            want.append((both[0].side, [round(k.chance, 3) for k in kept]))
+            cases.append([{"stat": stat, "curve": curve}, line])
+    body = "return d.c.map(([p,l])=>E.rateLine(d.r,p,l))"
+    got = run_js(body, {"c": cases, "r": site})
+    for (side, kept), reply in zip(want, got):
+        assert (reply["side"], reply["keep"]) == (side, bool(kept))
+        assert not kept or reply["chance"] == pytest.approx(kept[0], abs=2e-3)
+    assert {bool(kept) for _, kept in want} == {True, False}
 
 
 def test_slips_settle_with_ties_and_absences() -> None:
