@@ -1,8 +1,8 @@
 """Rebuild the website's data: python -m propfinder.refresh
 
-Downloads this season's box scores, today's schedule, the injury list
-and prop prices, then writes web/data.json. Each run also saves the
-prices it saw, so past picks can be graded later.
+Downloads this season's box scores, the schedule, the injury list and
+every price it can reach, projects each player, then writes
+web/data.json. Prices and picks are saved so they can be graded later.
 """
 
 from __future__ import annotations
@@ -11,23 +11,23 @@ import argparse
 import logging
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import lightgbm as lgb
 import pandas as pd
 
 from propfinder import (
     board,
-    boost,
-    feeds,
-    grade,
-    market,
+    history,
+    ladders,
+    memory,
     model,
     odds,
+    projector,
+    tonight,
     value,
-    wide,
 )
 from propfinder.features import STATS, load_games
 
@@ -44,6 +44,17 @@ SEASON_START_MONTH = 10
 EVENING_HOUR = 17
 LOG = logging.getLogger("propfinder")
 
+Days = list[tuple[str, list[dict]]]
+
+
+@dataclass(frozen=True)
+class Season:
+    """This season so far, in the shapes different steps need."""
+
+    games: pd.DataFrame
+    rows: pd.DataFrame
+    schedule: pd.DataFrame
+
 
 def season_for(day: datetime) -> int:
     """Return the year a season ends in, which is how files are named."""
@@ -58,6 +69,22 @@ def download(url: str, path: Path) -> Path:
         partial.write_bytes(reply.read())
     partial.replace(path)
     return path
+
+
+def get_season(date: str) -> Season:
+    """Download this season's box scores and schedule."""
+    year = season_for(datetime.strptime(date, "%Y-%m-%d"))
+    box = download(
+        f"{SOURCE}/player_box/parquet/player_box_{year}.parquet",
+        ROOT / "data" / f"box_{year}.parquet",
+    )
+    plan = download(
+        f"{SOURCE}/schedules/parquet/nba_schedule_{year}.parquet",
+        ROOT / "data" / f"schedule_{year}.parquet",
+    )
+    return Season(
+        load_games(str(box)), history.read_season(box), pd.read_parquet(plan)
+    )
 
 
 def fetch_injuries() -> list[dict]:
@@ -86,76 +113,115 @@ def espn_prices(games: list[dict]) -> list[odds.Price]:
     return prices
 
 
-def project_slate(
-    games: pd.DataFrame,
-    slate: list[dict],
-    date: str,
-    out: set[int],
-    trees: dict[str, lgb.Booster],
-) -> pd.DataFrame:
-    """Run the trained trees on one day's players, one row each."""
-    rows = wide.tonight_rows(games, slate, date, out)
-    if rows.empty:
-        return rows
-    means = {f"p_{s}": boost.project(trees, rows, s) for s in STATS}
-    keep = ["game_id", "pid", *(f"{s}_opp" for s in market.CURVES)]
-    return rows[keep].assign(**means)
-
-
-def learned_table(rows: pd.DataFrame) -> dict[int, dict[str, float]]:
-    """Projections by player, for the main board."""
-    return {
-        int(row["pid"]): {s: float(row[f"p_{s}"]) for s in STATS}
-        for row in rows.to_dict("records")
-    }
-
-
-def hints_from(frames: list[pd.DataFrame]) -> dict[market.Key, market.Hint]:
-    """Projections and opponent strength, for the best-bets scan."""
-    return {
-        (int(row["game_id"]), int(row["pid"]), stat): market.Hint(
-            float(row[f"p_{stat}"]), float(row[f"{stat}_opp"])
-        )
-        for frame in frames
-        for row in frame.to_dict("records")
-        for stat in market.CURVES
-    }
-
-
-def upcoming(
-    schedule: pd.DataFrame, date: str, now: datetime
-) -> list[tuple[str, list[dict]]]:
+def upcoming(schedule: pd.DataFrame, date: str, now: datetime) -> Days:
     """Games still to start today, plus tomorrow's from the evening on.
 
     Books rarely post the next day's props before then.
     """
     clock = pd.Timestamp(now)
     tomorrow = f"{pd.Timestamp(date) + pd.Timedelta(days=1):%Y-%m-%d}"
+    today = board.slate(schedule, date)
+    ahead = [g for g in today if pd.Timestamp(g["tip"]) > clock]
     later = board.slate(schedule, tomorrow)
     return [
-        (date, [g for g in board.slate(schedule, date) if _ahead(g, clock)]),
+        (date, ahead),
         (tomorrow, later if now.hour >= EVENING_HOUR else []),
     ]
 
 
-def _ahead(game: dict, clock: pd.Timestamp) -> bool:
-    """Whether a game has yet to tip off."""
-    return pd.Timestamp(game["tip"]) > clock
+def project_days(
+    season: Season, dates: list[str], today: str, out: set[int]
+) -> dict[value.Player, dict[str, float]]:
+    """Project everyone who should play on the dates given."""
+    folder = ROOT / "models"
+    store = memory.load_memory(folder / "memory.npz")
+    tonight.replay(store, season.rows, today)
+    models = projector.load(folder)
+    means: dict[value.Player, dict[str, float]] = {}
+    for date in dates:
+        games = tonight.fixtures(season.schedule, date)
+        lines = {g.game_id: tonight.fetch_line(g.game_id) for g in games}
+        table = tonight.describe(store, games, out, lines)
+        means |= tonight.project(models, table)
+    return means
 
 
 def make_slate(
     schedule: pd.DataFrame,
-    days: list[tuple[str, list[dict]]],
-    frames: list[pd.DataFrame],
+    days: Days,
+    means: dict[value.Player, dict[str, float]],
 ) -> value.Slate:
-    """Gather what the best-bets scan needs to know about the games."""
+    """Gather what the value scan needs to know about the games."""
     homes = dict(zip(schedule.game_id.astype(int), schedule.home_display_name))
     games = [game for _, found in days for game in found]
     return value.Slate(
         games,
         {game["id"]: day for day, found in days for game in found},
         {game["id"]: homes[game["id"]] for game in games},
-        hints_from(frames),
+        means,
+    )
+
+
+def learned_table(
+    means: dict[value.Player, dict[str, float]],
+    games: set[int],
+    rules: value.Rules,
+) -> dict[int, dict[str, list[float]]]:
+    """Projection and spread by player and stat, for the main board."""
+    scatter = rules.evidence.scatter
+    return {
+        pid: {
+            stat: [
+                round(mine[stat], 3),
+                (
+                    round(
+                        rules.evidence.spread(stat, mine[stat], mine["MIN"]), 3
+                    )
+                    if stat in scatter
+                    else 0
+                ),
+            ]
+            for stat in STATS
+        }
+        for (game, pid), mine in means.items()
+        if game in games
+    }
+
+
+def build_board(
+    season: Season,
+    date: str,
+    now: datetime,
+    injuries: list[dict],
+    scanned: tuple[dict, value.Prices, dict[value.Player, dict[str, float]]],
+    espn: list[odds.Price],
+) -> dict:
+    """Assemble the file the website reads."""
+    today = board.slate(season.schedule, date)
+    blocks, prices, means = scanned
+    ids = {game["id"] for game in today}
+    lines = value.board_prices(espn, prices.quotes, ids)
+    if today and not lines and not blocks["pickem"]["picks"]:
+        raise SystemExit("No prices came back, so the old board was kept.")
+    rules = value.load_rules(ROOT / "rules.json")
+    stamp = now.strftime("%A, %B %-d at %-I:%M %p ET")
+    notes = {
+        "oddsNote": f"Prices collected {stamp}.",
+        "injuryNote": f"ESPN injury list, collected {stamp}.",
+        "weights": value.rule_weights(rules),
+        **blocks,
+    }
+    models = ladders.match_ladders(
+        espn, model.load(str(ROOT / "models" / "params.json"))
+    )
+    return board.build(
+        board.Season(season.games, season.schedule, history.tidy(season.rows)),
+        date,
+        lines,
+        injuries,
+        models,
+        notes,
+        learned_table(means, ids, rules),
     )
 
 
@@ -167,100 +233,31 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     now = datetime.now(EASTERN)
     date = args.date or now.strftime("%Y-%m-%d")
-    games, schedule = get_season(date)
+    season = get_season(date)
     injuries = fetch_injuries()
-    out = board.expected_out(games, injuries)
-    trees = boost.load(ROOT / "models")
-    today = board.slate(schedule, date)
-    learned = project_slate(games, today, date, out, trees)
-    prices = espn_prices(today)
-    extra = best_bets(games, schedule, date, now, out, trees, learned)
-    data = build_board(
-        games, schedule, date, now, injuries, prices, learned, extra
+    out = board.expected_out(season.games, injuries)
+    days = upcoming(season.schedule, date, now)
+    today = board.slate(season.schedule, date)
+    wanted = [date, *(day for day, found in days[1:] if found)]
+    means = project_days(season, wanted, date, out)
+    espn = espn_prices(today)
+    finished = season.schedule[season.schedule.status_type_completed]
+    scanned = value.scan(
+        make_slate(season.schedule, days, means),
+        value.Season(
+            history.tidy(season.rows), set(finished.game_id.astype(int))
+        ),
+        espn,
+        ROOT,
+        now,
     )
+    data = build_board(season, date, now, injuries, scanned, espn)
     board.save(data, str(ROOT / "web" / "data.json"))
-    LOG.info("%d games, %d lines", len(today), len(data["lines"]))
-
-
-def get_season(date: str) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Download this season's box scores and schedule."""
-    year = season_for(datetime.strptime(date, "%Y-%m-%d"))
-    box = download(
-        f"{SOURCE}/player_box/parquet/player_box_{year}.parquet",
-        ROOT / "data" / f"box_{year}.parquet",
-    )
-    plan = download(
-        f"{SOURCE}/schedules/parquet/nba_schedule_{year}.parquet",
-        ROOT / "data" / f"schedule_{year}.parquet",
-    )
-    return load_games(str(box)), pd.read_parquet(plan)
-
-
-def best_bets(
-    games: pd.DataFrame,
-    schedule: pd.DataFrame,
-    date: str,
-    now: datetime,
-    out: set[int],
-    trees: dict[str, lgb.Booster],
-    learned: pd.DataFrame,
-) -> tuple[dict, list[feeds.Quote]] | None:
-    """Scan every book, if a price service is switched on."""
-    if not feeds.switched_on():
-        return None
-    days = upcoming(schedule, date, now)
-    tomorrow, later = days[1]
-    frames = [learned, project_slate(games, later, tomorrow, out, trees)]
-    finished = schedule[schedule.status_type_completed].game_id.astype(int)
-    return value.scan(
-        make_slate(schedule, days, frames),
-        value.Season(games, set(finished)),
-        value.Files(ROOT / "market.json", ROOT / "archive"),
-        now,
-    )
-
-
-def build_board(
-    games: pd.DataFrame,
-    schedule: pd.DataFrame,
-    date: str,
-    now: datetime,
-    injuries: list[dict],
-    prices: list[odds.Price],
-    learned: pd.DataFrame,
-    extra: tuple[dict, list[feeds.Quote]] | None,
-) -> dict:
-    """Grade the past, then assemble the file the website reads."""
-    today = board.slate(schedule, date)
-    models = model.load(str(ROOT / "params.json"))
-    models = grade.match_ladders(prices, models)
-    table = learned_table(learned)
-    archive = ROOT / "archive"
-    grade.write_snapshot(
-        archive,
-        now,
-        date,
-        prices,
-        grade.projections_from(table),
-        {game["id"]: game["tip"] for game in today},
-    )
-    graded = grade.update(archive, games, schedule, models)
-    stamp = now.strftime("%A, %B %-d at %-I:%M %p ET")
-    source, everything = "DraftKings prices", list(prices)
-    if extra:
-        source = "Prices"
-        ids = {game["id"] for game in today}
-        everything += value.board_prices(extra[1], ids)
-    if today and not everything:
-        raise SystemExit("No prices came back, so the old board was kept.")
-    notes = {
-        "oddsNote": f"{source} collected {stamp}.",
-        "injuryNote": f"ESPN injury list, collected {stamp}.",
-        "grading": grade.learn_trust(graded),
-        "market": extra[0] if extra else None,
-    }
-    return board.build(
-        games, schedule, date, everything, injuries, models, notes, table
+    LOG.info(
+        "%d games, %d lines, %d PrizePicks picks",
+        len(today),
+        len(data["lines"]),
+        len(data["pickem"]["picks"]),
     )
 
 

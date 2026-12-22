@@ -11,6 +11,8 @@ from collections import defaultdict
 import numpy as np
 import pandas as pd
 
+from propfinder.stats import COMBOS
+
 BASE_STATS: dict[str, str] = {
     "PTS": "points",
     "REB": "rebounds",
@@ -19,13 +21,6 @@ BASE_STATS: dict[str, str] = {
     "STL": "steals",
     "BLK": "blocks",
     "TOV": "turnovers",
-}
-COMBOS: dict[str, tuple[str, ...]] = {
-    "PRA": ("PTS", "REB", "AST"),
-    "PR": ("PTS", "REB"),
-    "PA": ("PTS", "AST"),
-    "RA": ("REB", "AST"),
-    "STOCKS": ("STL", "BLK"),
 }
 STATS: tuple[str, ...] = (*BASE_STATS, *COMBOS)
 

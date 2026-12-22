@@ -8,6 +8,10 @@ max-line-length = 79
 max-args = 8
 max-positional-arguments = 8
 max-locals = 26
+max-attributes = 30
+
+[tool.pylint.similarities]
+min-similarity-lines = 8
 
 [tool.pytest.ini_options]
 pythonpath = [".", "tests"]

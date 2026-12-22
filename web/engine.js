@@ -1,5 +1,5 @@
 /* Scoring engine. Pure functions, no page code, so it can be tested alone.
-   Mirrors propfinder/model.py: tests/test_parity.py checks the two agree. */
+   Mirrors the Python in propfinder/, and the tests check the two agree. */
 (function (root) {
   'use strict';
   const LOG_STATS = 4;
@@ -7,9 +7,7 @@
     PTS: [0], REB: [1], AST: [2], FG3M: [3], STL: [4], BLK: [5], TOV: [6],
     PRA: [0, 1, 2], PR: [0, 1], PA: [0, 2], RA: [1, 2], STOCKS: [4, 5],
   };
-  const HIT_PRIOR = 15, MIN_EXPECTED = 0.05, ONE_SIDED_MARGIN = 0.03, KEY_MINUTES = 20;
-  /* Disagreements this large usually mean news the stats have not seen. */
-  const TRUST_LIMIT = 0.25;
+  const MIN_EXPECTED = 0.05, ONE_SIDED_MARGIN = 0.03, KEY_MINUTES = 20;
 
   const implied = a => (a > 0 ? 100 / (a + 100) : -a / (-a + 100));
   const decimal = a => (a > 0 ? 1 + a / 100 : 1 + 100 / -a);
@@ -45,12 +43,6 @@
 
   const value = (game, stat) => PARTS[stat].reduce((t, i) => t + game[LOG_STATS + i], 0);
 
-  function modelChance(m, mean, k, hits, games) {
-    const c = tail(mean, m.spread, k);
-    const steady = (hits + HIT_PRIOR * c) / (games + HIT_PRIOR);
-    return sigmoid(m.curve * logit(c) + m.history * logit(steady) + m.offset);
-  }
-
   /* Output missing tonight beyond what this player is used to. */
   function missing(player, stat, stats, out) {
     const i = stats.indexOf(stat);
@@ -73,14 +65,14 @@
 
   const listedOut = p => /^(out|doubtful)$/i.test(p.status);
 
-  /* Trees give the number for the listed lineup. When someone is switched in
-     or out, the simple model says how far that change should move it. */
+  /* The trained models give the number for the listed lineup. When someone is
+     switched in or out, a simple model says how far that should move it. */
   function project(board, player, stat, out) {
     const now = projectSimple(board, player, stat, out);
     if (!player.learned) return { ...now, patterns: 0 };
     const listed = board.players.filter(p => p.team === player.team && listedOut(p));
     const before = projectSimple(board, player, stat, listed);
-    const patterns = player.learned[stat] - before.mean;
+    const patterns = player.learned[stat][0] - before.mean;
     return { ...now, patterns, mean: Math.max(MIN_EXPECTED, now.mean + patterns) };
   }
 
@@ -97,13 +89,11 @@
   /* The spread measured from the book's own ladder, when there was one. */
   const ladder = m => m.book_spread || m.spread;
 
-  /* With several books in hand, their shared number beats any single one. */
+  /* With several books in hand, their middle beats any single one. */
   function sharedMeans(board, means) {
     const m = board.market, here = new Set(board.games.map(g => g.id));
-    for (const [game, pid, stat, mean, , refs] of (m ? m.rows : [])) {
-      if (!here.has(game) || refs.length < m.rules.others) continue;
-      const k = Math.max(1, Math.round(mean)), fair = tail(mean, m.curves[stat], k);
-      means.set(pid + stat, { mean: solveMean(fair, ladder(board.models[stat]), k), k, fair, two: true });
+    for (const [game, pid, stat, , median, refs] of (m ? m.rows : [])) {
+      if (here.has(game) && refs.length) means.set(pid + stat, { mean: median, spread: m.curves[stat] });
     }
     return means;
   }
@@ -123,16 +113,18 @@
     const means = new Map();
     for (const [key, b] of best) {
       const stat = key.replace(/^\d+/, '');
-      const mean = solveMean(b.fair, ladder(board.models[stat]), b.k);
-      means.set(key, { mean, k: b.k, fair: b.fair, two: b.two });
+      const spread = ladder(board.models[stat]);
+      means.set(key, { mean: solveMean(b.fair, spread, b.k), spread });
     }
     return sharedMeans(board, means);
   }
 
-  /* Start at the book's number and lean toward the stats, less so when far apart. */
-  function blend(stats, fair, weight) {
-    const w = weight * Math.max(0, 1 - Math.abs(stats - fair) / TRUST_LIMIT);
-    return sigmoid(w * logit(stats) + (1 - w) * logit(fair));
+  /* Weigh our chance against the books' the way past results say to.
+     `share` lets a person give our side more or less say. */
+  const ownShare = w => w.mine / (w.mine + w.books);
+  function weigh(w, stat, mine, books, share = ownShare(w)) {
+    const lean = share * logit(mine) + (1 - share) * logit(books);
+    return sigmoid(w.side + (w[stat] || 0) + (w.mine + w.books) * lean);
   }
 
   /* Score every price. `weight` is how much the stats move the book's number. */
@@ -154,10 +146,10 @@
       }
       const { proj, values } = cache.get(key), m = board.models[stat];
       const hits = values.filter(v => v >= k).length, n = values.length;
-      const stats = modelChance(m, proj.mean, k, hits, n);
+      const stats = tail(proj.mean, (p.learned && p.learned[stat][1]) || m.spread, k);
       const market = books.get(key);
-      const fair = market ? tail(market.mean, ladder(m), k) : null;
-      const est = fair == null ? stats : blend(stats, fair, opts.weight);
+      const fair = market ? tail(market.mean, market.spread, k) : null;
+      const est = fair == null ? stats : weigh(board.weights, stat, stats, fair, opts.weight);
       for (const [side, price] of [['over', over], ['under', under]]) {
         if (price == null) continue;
         const flip = x => (side === 'over' ? x : 1 - x);
@@ -187,36 +179,39 @@
     }).filter(s => s.games < row.n).sort((a, b) => b.mate.min - a.mate.min);
   }
 
-  function settle(leg, results) {
+  /* A leg has a whole target `k`, or a PrizePicks `line` that can tie. */
+  function settle(leg, results, names) {
     const game = results[leg.game];
     if (!game) return 'open';
-    const line = game[leg.pid];
-    if (!line) return 'void';
-    const v = line[leg.statIndex];
-    return (leg.side === 'over' ? v >= leg.k : v < leg.k) ? 'won' : 'lost';
+    const row = game[leg.pid];
+    if (!row) return 'void';
+    const v = row[names.indexOf(leg.stat)];
+    if (leg.line != null && v === leg.line) return 'void';
+    const over = leg.line != null ? v > leg.line : v >= leg.k;
+    return over === (leg.side === 'over') ? 'won' : 'lost';
   }
 
-  /* ---- Best bets. Mirrors propfinder/market.py, and a test checks it. ---- */
+  /* ---- Best bets. The rule lives in propfinder/market.py. ---- */
   const HOUR = 36e5, WORTH_IT = 1.01, QUARTER = 0.25, MOST_AT_RISK = 0.01;
 
   const boosted = (odds, boost) => 1 + (odds - 1) * (1 + boost);
 
-  /* Compare every price with the market's shared number. */
+  /* Compare every price with the chance worked out for it. */
   function priceMarket(m, opts) {
     const tips = new Map(m.games.map(g => [g.id, new Date(g.tip).getTime()]));
     const boost = opts.boost || 0, out = [];
-    for (const [i, v, line, over, under] of m.prices) {
-      const venue = m.venues[v], [game, pid, stat, mean, median, refs] = m.rows[i];
+    for (const [i, v, line, over, under, chance] of m.prices) {
+      const venue = m.venues[v], [game, pid, stat, mine, median, refs] = m.rows[i];
       const hours = (tips.get(game) - opts.now) / HOUR;
       const others = refs.filter(r => m.reference[r] !== venue[1]).length;
       if (hours <= 0 || others < m.rules.others || (opts.venues && !opts.venues.has(venue[0]))) continue;
-      const k = Math.floor(line) + 1, chance = tail(mean, m.curves[stat], k);
+      const k = Math.floor(line) + 1;
       for (const [side, raw, p] of [['over', over, chance], ['under', under, 1 - chance]]) {
         if (raw == null || raw < m.rules.odds[0] || raw > m.rules.odds[1]) continue;
         const odds = boosted(raw, boost);
         out.push({
           id: [game, pid, stat, line, side, venue[0]].join('|'), game, pid, stat, line, k, side,
-          venue, raw, odds, chance: p, need: 1 / odds, value: p * odds - 1, median, others, hours,
+          venue, raw, odds, chance: p, need: 1 / odds, value: p * odds - 1, mine, median, others, hours,
           /* The worst listed price that still leaves a 1% edge. */
           floor: 1 + (WORTH_IT / p - 1) / (1 + boost),
         });
@@ -229,21 +224,17 @@
   function spreadOut(picks, perGame) {
     const players = new Set(), games = {};
     return picks.filter(p => {
-      const who = p.game + '|' + p.pid;
-      if (players.has(who) || (games[p.game] || 0) >= perGame) return false;
-      players.add(who); games[p.game] = (games[p.game] || 0) + 1;
+      if (players.has(p.pid) || (games[p.game] || 0) >= perGame) return false;
+      players.add(p.pid); games[p.game] = (games[p.game] || 0) + 1;
       return true;
     });
   }
 
-  /* The tested rule: game-day unders that clear the value bar early enough. */
-  function bestPicks(m, opts) {
-    const side = opts.side || 'under';
-    return spreadOut(priceMarket(m, opts).filter(p =>
-      p.side === side && p.value >= m.rules.value && p.hours >= m.rules.cutoff[p.venue[2]] && p.hours < m.rules.night), m.rules.game);
-  }
+  /* The tested rule: prices that clear the value bar early enough. */
+  const bestPicks = (m, opts) => spreadOut(priceMarket(m, opts).filter(p =>
+    p.value >= m.rules.value && p.hours >= m.rules.cutoff[p.venue[2]]), m.rules.game);
 
-  /* Where a profit boost is worth the most, over or under. */
+  /* Where a profit boost is worth the most. */
   const boostPicks = (m, opts) => spreadOut(priceMarket(m, opts), Infinity);
 
   /* A quarter of the textbook stake, never more than 1% of the bankroll. */
@@ -252,6 +243,60 @@
     return Math.max(1, Math.round(share * bankroll));
   }
 
-  const api = { priceMarket, bestPicks, boostPicks, stakeFor, boosted, listedOut, projectSimple, implied, decimal, american, tail, solveMean, modelChance, blend, project, projectMinutes, score, splits, settle, value };
+  /* ---- PrizePicks slips. Mirrors propfinder/pickem.py. ---- */
+
+  /* Chance of exactly 0, 1, 2 and so on of the picks landing. */
+  const hitCounts = chances => chances.reduce((spread, p) =>
+    [...spread, 0].map((x, n) => x * (1 - p) + (n ? spread[n - 1] * p : 0)), [1]);
+
+  /* What each number of hits pays, per $1. */
+  function payTable(rules, kind, size) {
+    if (kind === 'power') return rules.power[size] ? { [size]: rules.power[size] } : null;
+    return rules.flex[size] || null;
+  }
+
+  /* Average return, chance of any payout, and a careful stake. */
+  function rateSlip(chances, table, bankroll) {
+    const spread = hitCounts(chances), pay = n => table[n] || 0;
+    const back = spread.reduce((t, p, n) => t + p * pay(n), 0);
+    const growth = f => spread.reduce((t, p, n) => t + p * Math.log(1 + f * (pay(n) - 1)), 0);
+    let lo = 0, hi = 0.5;
+    for (let i = 0; i < 40; i++) {
+      const a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3;
+      if (growth(a) < growth(b)) lo = a; else hi = b;
+    }
+    const share = Math.min(lo * QUARTER, MOST_AT_RISK);
+    return {
+      back, all: spread[chances.length],
+      profit: spread.reduce((t, p, n) => t + (pay(n) > 1 ? p : 0), 0),
+      stake: back > 1 ? Math.max(1, Math.round(share * bankroll)) : 0,
+    };
+  }
+
+  /* The strongest picks for a slip: a game each while there are enough. */
+  function fillSlip(picks, size) {
+    for (let most = 1; most <= size; most++) {
+      const games = {}, chosen = picks.filter(p => (games[p.game] = (games[p.game] || 0) + 1) <= most).slice(0, size);
+      if (chosen.length === size) return chosen;
+    }
+    return picks.slice(0, size);
+  }
+
+  /* Total paid per $1, or null while a game is still to finish.
+     A player who sits out, or an exact tie, drops the slip a size. */
+  function settleSlip(bet, results, names) {
+    const ends = bet.legs.map(l => settle(l, results, names));
+    if (ends.includes('open')) return null;
+    const live = ends.filter(x => x !== 'void'), won = live.filter(x => x === 'won').length;
+    if (live.length < 2) return 1;
+    const table = payTable(bet.pays, bet.kind, live.length) || payTable(bet.pays, 'power', live.length);
+    return table[won] || 0;
+  }
+
+  const api = {
+    priceMarket, bestPicks, boostPicks, stakeFor, boosted, listedOut, projectSimple, implied, decimal, american,
+    tail, solveMean, weigh, ownShare, project, projectMinutes, score, splits, settle, value,
+    hitCounts, payTable, rateSlip, fillSlip, settleSlip,
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Engine = api;
 })(typeof self !== 'undefined' ? self : this);

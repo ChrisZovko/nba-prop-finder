@@ -3,8 +3,8 @@ on:
   workflow_dispatch:
   schedule:
     # Every half hour from 7 AM to 1 AM Eastern (UTC, standard time).
-    - cron: "7,37 12-23 * * *"
-    - cron: "7,37 0-5 * * *"
+    - cron: "13,43 12-23 * * *"
+    - cron: "13,43 0-5 * * *"
 permissions:
   contents: write
   pages: write
@@ -29,10 +29,10 @@ jobs:
         run: |
           git config user.name "prop finder"
           git config user.email "actions@users.noreply.github.com"
-          git add archive market.json
+          git add archive rules.json
           git diff --cached --quiet || (git commit -m "Save prices and results" && git pull --rebase --autostash && git push)
       - name: Load the newest code in every browser
-        run: sed -i "s/engine.js\"/engine.js?v=${GITHUB_SHA::8}\"/" web/index.html
+        run: sed -i -E "s/(engine|proof|app)\.js\"/\1.js?v=${GITHUB_SHA::8}\"/" web/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

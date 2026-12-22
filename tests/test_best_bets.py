@@ -16,8 +16,9 @@ from conftest import ROOT, run_js
 
 from propfinder import feeds, market, paper, value
 from propfinder.feeds import Quote
+from propfinder.learner import Learner
 
-SETTINGS = market.load(ROOT / "market.json")
+RULES = value.load_rules(ROOT / "rules.json")
 NOW = datetime(2026, 12, 22, 9, 0, tzinfo=ZoneInfo("America/New_York"))
 BOOKS = ("fanduel", "draftkings", "betmgm", "betrivers", "bovada")
 IDS = {"lukadoncic": 7}
@@ -32,6 +33,26 @@ def quotes_for(
         at, over, under = odd.get(book, (line, 1.909, 1.909))
         quotes.append(Quote(game, pid, stat, at, book, over, under))
     return quotes
+
+
+def fair_rule() -> Learner:
+    """A rule that gives our number and the books' equal say."""
+    names = market.input_names()
+    weights = np.array([0, 0.5, 0.5, *[0.0] * len(market.CURVES)])
+    return Learner(names, weights, np.eye(len(names)) * 100)
+
+
+def read(
+    quotes: list[Quote], lean: float = 1.0
+) -> dict[market.Key, market.Middle]:
+    """Read a market, with our numbers a fixed share of the books'."""
+    numbers = market.book_numbers(quotes)
+    middles = market.medians(numbers)
+    means: dict = {}
+    for (game, pid, stat), mean in middles.items():
+        player = means.setdefault((game, pid), {"MIN": 32.0})
+        player[stat] = mean * lean
+    return value.read_market(numbers, middles, means, RULES)
 
 
 def outcome(name: str, point: float, price: int, **more: object) -> dict:
@@ -118,10 +139,10 @@ def test_a_failed_feed_never_shows_the_key(
 
     monkeypatch.setattr(feeds, "get_json", refuse)
     meter = feeds.Meter(tmp_path / "meter.json", NOW)
-    quotes, report = feeds.fetch_odds_api([], {}, {}, meter)
-    assert not quotes
-    assert report.error == "error 401"
-    assert "secret-key" not in str(report)
+    haul = feeds.fetch_odds_api([], {}, {}, meter)
+    assert not haul.quotes
+    assert haul.report.error == "error 401"
+    assert "secret-key" not in str(haul)
 
 
 def test_a_strange_reply_does_not_stop_the_update(
@@ -157,7 +178,8 @@ def test_a_strange_reply_does_not_stop_the_update(
 
     monkeypatch.setattr(feeds, "get_json", reply)
     homes = {1: "Team One", 2: "Team Two"}
-    quotes, report = feeds.fetch_propline(games, homes, IDS)
+    haul = feeds.fetch_propline(games, homes, IDS)
+    quotes, report = haul.quotes, haul.report
     assert [(q.game_id, q.book) for q in quotes] == [(2, "fanduel")]
     assert quotes[0].under == pytest.approx(1.952, abs=1e-3)
     assert (report.games, report.left) == (1, "998")
@@ -167,22 +189,29 @@ def test_a_strange_reply_does_not_stop_the_update(
 def test_a_book_out_of_step_is_flagged() -> None:
     """Hanging a higher line at the same price makes its under a pick."""
     stale = {"betrivers": (22.5, 1.909, 1.909)}
-    quotes = quotes_for(1, 7, "PTS", 20.5, stale)
-    found = market.read_market(quotes, {}, {1: 10.0}, SETTINGS)
-    picks = market.best_picks(quotes, found, {1: 10.0})
+    quotes, rule = quotes_for(1, 7, "PTS", 20.5, stale), fair_rule()
+    found = read(quotes)
+    picks = market.best_picks(quotes, found, {1: 10.0}, rule)
     assert [(p.quote.book, p.side) for p in picks] == [("betrivers", "under")]
     assert picks[0].chance > 0.55
-    assert not market.best_picks(quotes, found, {1: 4.0})
-    assert not market.best_picks(quotes, found, {1: 20.0})
-    early = market.night_before
-    assert market.best_picks(quotes, found, {1: 20.0}, "under", early)
+    assert market.best_picks(quotes, found, {1: 20.0}, rule)
+    assert not market.best_picks(quotes, found, {1: 4.0}, rule)
+
+
+def test_our_number_can_pick_either_side() -> None:
+    """With every book level, our own projection decides the side."""
+    quotes, rule = quotes_for(1, 7, "PTS", 20.5, {}), fair_rule()
+    sides = [
+        [p.side for p in market.best_picks(quotes, found, {1: 9.0}, rule)]
+        for found in (read(quotes, 0.8), read(quotes), read(quotes, 1.25))
+    ]
+    assert sides == [["under"], [], ["over"]]
 
 
 def test_a_pick_needs_three_other_books() -> None:
     """Two books disagreeing says nothing about who is wrong."""
     quotes = quotes_for(1, 7, "PTS", 20.5, {"fanduel": (22.5, 1.9, 1.9)})[:3]
-    found = market.read_market(quotes, {}, {1: 10.0}, SETTINGS)
-    assert not market.best_picks(quotes, found, {1: 10.0})
+    assert not market.best_picks(quotes, read(quotes), {1: 9.0}, fair_rule())
 
 
 def random_market(seed: int) -> tuple[list[Quote], dict[int, float]]:
@@ -203,7 +232,7 @@ def random_market(seed: int) -> tuple[list[Quote], dict[int, float]]:
 def test_site_and_python_choose_the_same_picks() -> None:
     """The page applies exactly the rule that is graded on paper."""
     quotes, hours = random_market(4)
-    found = market.read_market(quotes, {}, hours, SETTINGS)
+    found = read(quotes)
     games = [
         {
             "id": g,
@@ -214,23 +243,38 @@ def test_site_and_python_choose_the_same_picks() -> None:
         for g, h in hours.items()
     ]
     slate = value.Slate(games, {}, {}, {})
-    data = value.describe(quotes, found, slate, {})
+    data = value.describe(quotes, found, slate, {}, RULES)
     body = (
         "return E.bestPicks(d.m,{now:d.now}).map(p=>"
-        "[p.game,p.pid,p.stat,p.line,p.venue[0],p.value])"
+        "[p.game,p.pid,p.stat,p.line,p.side,p.venue[0],p.value])"
     )
     now = NOW.timestamp() * 1000
     site = run_js(body, json.loads(json.dumps({"m": data, "now": now})))
     mine = [
-        [q.game_id, q.pid, q.stat, q.line, q.book, p.value]
-        for p in market.best_picks(quotes, found, hours)
+        [q.game_id, q.pid, q.stat, q.line, p.side, q.book, p.value]
+        for p in market.best_picks(quotes, found, hours, RULES.books)
         for q in (p.quote,)
     ]
     assert len(mine) > 6
-    assert [row[:5] for row in site] == [row[:5] for row in mine]
-    assert [row[5] for row in site] == pytest.approx(
-        [row[5] for row in mine], abs=2e-3
+    assert [row[:6] for row in site] == [row[:6] for row in mine]
+    assert [row[6] for row in site] == pytest.approx(
+        [row[6] for row in mine], abs=2e-3
     )
+
+
+def test_all_lines_and_best_bets_agree() -> None:
+    """Both pages give a line the same chance."""
+    found = read(quotes_for(1, 7, "PTS", 20.5, {}), 0.9)[1, 7, "PTS"]
+    want = market.chance_at(found, 22.5, RULES.books)
+    body = "return E.weigh(d.w,'PTS',E.tail(d.m,d.s,23),E.tail(d.b,d.c,23))"
+    data = {
+        "w": value.rule_weights(RULES),
+        "m": found.mine,
+        "s": found.spread,
+        "b": found.median,
+        "c": market.CURVES["PTS"],
+    }
+    assert run_js(body, data) == pytest.approx(want, abs=2e-3)
 
 
 def test_stakes_stay_small() -> None:
@@ -248,12 +292,11 @@ def scan_day(folder: Path, hours: float, line: float) -> pd.DataFrame:
             1, pid, "PTS", 20.5, {"betrivers": (line, 1.9, 1.9)}
         )
     ]
-    found = market.read_market(quotes, {}, {1: hours}, SETTINGS)
+    found = read(quotes)
     when = paper.Moment(NOW, {1: "2026-12-22"}, {1: hours})
     log = paper.read_log(folder / "paper.csv")
-    for timing in (market.in_time, market.night_before):
-        picks = market.best_picks(quotes, found, {1: hours}, "under", timing)
-        log = paper.add_picks(log, picks, {1: "One"}, when)
+    picks = market.best_picks(quotes, found, {1: hours}, fair_rule())
+    log = paper.add_picks(log, picks, {1: "One"}, when)
     paper.save_scan(folder, found, when)
     log.to_csv(folder / "paper.csv", index=False)
     return log
@@ -267,34 +310,24 @@ def test_paper_record_keeps_the_first_price(tmp_path: Path) -> None:
     assert set(log.line) == {22.5}
     scan_day(tmp_path, 1.0, 22.5)
     results = {(1, 1, "PTS"): 22.0, (1, 2, "PTS"): 23.0}
-    done = paper.grade(log, tmp_path, results, {1}, SETTINGS)
-    done = done.set_index("pid")
+    done = paper.grade(log, tmp_path, results, {1}).set_index("pid")
     assert done.loc[1, "profit"] == pytest.approx(0.9)
     assert done.loc[2, "profit"] == -1.0
     assert done.loc[3, "profit"] == 0.0
     assert done.loc[1, "close_value"] > 0.02
-    record = paper.summary(done.reset_index(), "under")
+    record = paper.summary(done.reset_index())
     assert (record["bets"], record["won"], record["open"]) == (2, 1, 0)
-
-
-def test_night_before_picks_are_kept_apart(tmp_path: Path) -> None:
-    """They are saved, but do not count in the record on the site."""
-    scan_day(tmp_path, 20.0, 22.5)
-    log = scan_day(tmp_path, 8.0, 23.5)
-    assert log.window.value_counts().to_dict() == {"night": 3, "morning": 3}
-    assert paper.summary(log, "under")["open"] == 3
+    assert len(paper.recent(done.reset_index())) == 2
 
 
 def test_a_day_is_learned_once(tmp_path: Path) -> None:
-    """Finished days move the settings, and only the first time."""
-    scan_day(tmp_path, 8.0, 22.5)
-    scan_day(tmp_path, 1.0, 20.5)
-    settings = market.load(ROOT / "market.json")
-    before = settings.tax["PTS"][1]
-    results = {(1, pid, "PTS"): 21.0 for pid in range(1, 6)}
-    assert paper.learn(settings, tmp_path, "2026-12-22", results)
-    assert settings.tax["PTS"][1] == before + 5
-    assert not paper.learn(settings, tmp_path, "2026-12-22", results)
-    market.save(settings, tmp_path / "market.json")
-    again = market.load(tmp_path / "market.json")
-    assert again.weights() == pytest.approx(settings.weights(), abs=1e-3)
+    """Finished days teach the rule, and only the first time."""
+    scan_day(tmp_path, 8.0, 20.5)
+    rule, day = fair_rule(), "2026-12-22"
+    before = rule.weights.copy()
+    results = {(1, pid, "PTS"): 10.0 for pid in range(1, 6)}
+    assert paper.learn(rule, tmp_path, day, results)
+    assert rule.weights[0] < before[0]
+    after = rule.weights.copy()
+    assert not paper.learn(rule, tmp_path, day, results)
+    np.testing.assert_array_equal(after, rule.weights)

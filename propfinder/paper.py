@@ -11,25 +11,17 @@ from __future__ import annotations
 import gzip
 import json
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from propfinder import market
 from propfinder.feeds import VENUES
-from propfinder.market import (
-    CURVES,
-    NIGHT_HOURS,
-    PER_GAME,
-    Key,
-    Middle,
-    Pick,
-    Settings,
-    chance_over,
-)
-from propfinder.model import tail
+from propfinder.learner import Learner
+from propfinder.market import NIGHT_HOURS, PER_GAME, Key, Middle, Pick
 
 COLUMNS = (
     "date",
@@ -55,7 +47,6 @@ NIGHT, MORNING, LATE = "night", "morning", "late"
 EARLY = (NIGHT, MORNING)
 LATE_HOURS = 3.0
 FEWEST_BOOKS = 3
-BIGGEST_MOVE = 0.4
 RECENT = 40
 BOOTSTRAPS = 2000
 
@@ -87,29 +78,19 @@ def read_log(path: Path) -> pd.DataFrame:
 def add_picks(
     log: pd.DataFrame, picks: list[Pick], names: dict[int, str], when: Moment
 ) -> pd.DataFrame:
-    """Write down new picks, still at most three per game and side.
-
-    Picks from the night before are counted apart from game-day ones.
-    """
-    past = [
-        (r.game_id, r.side, r.window == NIGHT, r.pid) for r in log.itertuples()
-    ]
-    seen, count = set(past), Counter(row[:3] for row in past)
+    """Write down new picks, one per player and at most three per game."""
+    seen, count = set(zip(log.game_id, log.pid)), Counter(log.game_id)
     rows = []
     for pick in picks:
         q = pick.quote
-        part = window(when.hours[q.game_id])
-        game = (q.game_id, pick.side, part == NIGHT)
-        if (*game, q.pid) in seen:
+        if (q.game_id, q.pid) in seen or count[q.game_id] >= PER_GAME:
             continue
-        if count[game] >= PER_GAME:
-            continue
-        count[game] += 1
+        count[q.game_id] += 1
         rows.append(
             {
                 "date": when.dates[q.game_id],
                 "flagged": when.now.isoformat(timespec="minutes"),
-                "window": part,
+                "window": window(when.hours[q.game_id]),
                 "hours": round(when.hours[q.game_id], 1),
                 "game_id": q.game_id,
                 "pid": q.pid,
@@ -141,22 +122,18 @@ def _name(date: str, part: str) -> str:
     return f"market_{date}_{part}.json.gz"
 
 
-def save_scan(
-    folder: Path, market: dict[Key, Middle], when: Moment
-) -> list[Path]:
+def save_scan(folder: Path, found: dict[Key, Middle], when: Moment) -> None:
     """Keep the first early scan and the last late one for each game."""
     parts: dict[tuple[str, str], dict[str, dict]] = {}
-    for (game, pid, stat), middle in market.items():
+    for (game, pid, stat), middle in found.items():
         spot = (when.dates[game], window(when.hours[game]))
-        row = asdict(middle) | {"hours": round(when.hours[game], 2)}
-        row["books"] = len(middle.books)
-        row["inputs"] = [round(v, 4) for v in middle.inputs]
-        row["median"], row["mean"] = (
-            round(middle.median, 3),
-            round(middle.mean, 3),
-        )
-        parts.setdefault(spot, {})[f"{game}|{pid}|{stat}"] = row
-    changed = []
+        parts.setdefault(spot, {})[f"{game}|{pid}|{stat}"] = {
+            "median": round(middle.median, 3),
+            "mine": round(middle.mine, 3),
+            "spread": round(middle.spread, 3),
+            "books": len(middle.books),
+            "hours": round(when.hours[game], 2),
+        }
     for (date, part), rows in parts.items():
         path = folder / _name(date, part)
         old = _load(path)
@@ -164,8 +141,6 @@ def save_scan(
         if both != old:
             text = json.dumps(both, separators=(",", ":"))
             path.write_bytes(gzip.compress(text.encode("utf-8"), mtime=0))
-            changed.append(path)
-    return changed
 
 
 def _closing(folder: Path, date: str) -> dict[str, dict]:
@@ -174,19 +149,11 @@ def _closing(folder: Path, date: str) -> dict[str, dict]:
     return {k: v for k, v in late.items() if v["books"] >= FEWEST_BOOKS}
 
 
-def _untaxed_chance(row: dict, line: float, tax: float) -> float:
-    """Chance of the over at the closing number, less the over tax."""
-    median, stat = row["median"], row["stat"]
-    mean = median + tax * float(np.sqrt(median * CURVES[stat]))
-    return chance_over(stat, mean, line)
-
-
 def grade(
     log: pd.DataFrame,
     folder: Path,
     results: dict[tuple[int, int, str], float],
     finished: set[int],
-    settings: Settings,
 ) -> pd.DataFrame:
     """Fill in results and closing values for finished games."""
     log = log.copy()
@@ -205,48 +172,45 @@ def grade(
             closings[bet.date] = _closing(folder, bet.date)
         row = closings[bet.date].get(f"{bet.game_id}|{bet.pid}|{bet.stat}")
         if row:
-            over = _untaxed_chance(row, bet.line, settings.over_tax(bet.stat))
+            over = market.chance_over(bet.stat, row["median"], bet.line)
             chance = over if bet.side == "over" else 1 - over
             log.loc[i, "close_value"] = round(chance * bet.odds - 1, 4)
     return log
 
 
 def learn(
-    settings: Settings,
+    rule: Learner,
     folder: Path,
     date: str,
     results: dict[tuple[int, int, str], float],
 ) -> bool:
-    """Add one finished day to the running totals."""
-    late = _closing(folder, date)
-    if date in settings.days or not late:
+    """Teach the rule one finished day, from its earliest prices."""
+    if date in rule.days:
         return False
-    for part in EARLY:
-        for key, row in _load(folder / _name(date, part)).items():
-            if key not in late:
-                continue
-            move = float(np.log(late[key]["median"] / row["median"]))
-            if abs(move) < BIGGEST_MOVE:
-                x = np.array(row["inputs"])
-                settings.left = settings.left + np.outer(x, x) / len(EARLY)
-                settings.right = settings.right + x * move / len(EARLY)
-    for row in late.values():
-        _learn_tax(settings, row, results)
-    settings.days.append(date)
+    rows, over = [], []
+    scans = [_load(folder / _name(date, part)) for part in EARLY]
+    for key, row in (scans[1] | scans[0]).items():
+        game, pid, stat = key.split("|")
+        actual = results.get((int(game), int(pid), stat))
+        if actual is None or row["books"] < FEWEST_BOOKS:
+            continue
+        line = max(0.5, float(np.floor(row["median"])) + 0.5)
+        middle = Middle(
+            int(game),
+            int(pid),
+            stat,
+            row["median"],
+            row["mine"],
+            row["spread"],
+            (),
+        )
+        rows.append(market.inputs(middle, [line])[0])
+        over.append(float(actual > line))
+    if not rows:
+        return False
+    rule.learn(np.array(rows), np.array(over))
+    rule.days.append(date)
     return True
-
-
-def _learn_tax(settings: Settings, row: dict, results: dict) -> None:
-    """Record how often results reached the closing number."""
-    actual = results.get((row["game_id"], row["pid"], row["stat"]))
-    if actual is None:
-        return
-    stat, target = row["stat"], max(1, round(row["median"]))
-    mean = np.array([row["median"]])
-    expected = float(tail(mean, CURVES[stat], target)[0])
-    total = settings.tax[stat]
-    total[0] = round(total[0] + float(actual >= target) - expected, 4)
-    total[1] += 1
 
 
 def _range(done: pd.DataFrame) -> list[float]:
@@ -259,19 +223,13 @@ def _range(done: pd.DataFrame) -> list[float]:
     return [round(float(low), 4), round(float(high), 4)]
 
 
-def shown(log: pd.DataFrame, side: str) -> pd.DataFrame:
-    """The picks the site put forward, without the night-before ones."""
-    return log[(log.side == side) & (log.window != NIGHT)]
-
-
-def summary(log: pd.DataFrame, side: str) -> dict:
+def summary(log: pd.DataFrame) -> dict:
     """The record so far, for the site."""
-    mine = shown(log, side)
-    done = mine[mine.profit.notna() & mine.actual.notna()]
-    out: dict = {"bets": len(done), "open": int(mine.profit.isna().sum())}
+    done = log[log.profit.notna() & log.actual.notna()]
+    out: dict = {"bets": len(done), "open": int(log.profit.isna().sum())}
     if len(done):
         out |= {
-            "since": str(mine.date.min()),
+            "since": str(log.date.min()),
             "won": int((done.profit > 0).sum()),
             "profit": round(float(done.profit.sum()), 2),
             "range": _range(done),
@@ -282,20 +240,10 @@ def summary(log: pd.DataFrame, side: str) -> dict:
     return out
 
 
-def recent(log: pd.DataFrame, side: str) -> list[list]:
+def recent(log: pd.DataFrame) -> list[list]:
     """The newest graded picks, for the site."""
-    mine = shown(log, side)
-    done = mine[mine.actual.notna()].tail(RECENT)
-    return [
-        [
-            r.date,
-            r.name_,
-            r.stat,
-            r.line,
-            VENUES.get(r.book, r.book),
-            r.odds,
-            r.actual,
-            r.profit,
-        ]
-        for r in done.rename(columns={"name": "name_"}).iloc[::-1].itertuples()
-    ]
+    done = log[log.actual.notna()].tail(RECENT).iloc[::-1]
+    shown = done.assign(book=done.book.map(lambda b: VENUES.get(b, b)))
+    keep = ["date", "name", "stat", "side", "line", "book"]
+    keep += ["odds", "actual", "profit"]
+    return shown[keep].to_numpy().tolist()

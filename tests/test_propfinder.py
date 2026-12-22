@@ -1,57 +1,16 @@
-"""Tests for feeds, scoring, and agreement between Python and the site."""
+"""Tests for the board, the shared math, and Python against the site."""
 
 from __future__ import annotations
-
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import ROOT, run_js
+from conftest import MODELS, fake_season, run_js
 
-from propfinder import board, boost, grade, model, odds, wide
-from propfinder.features import BASE_STATS, COMBOS, STATS, build_rows
+from propfinder import board, ladders, model, odds
+from propfinder.features import STATS, build_rows
 
-MODELS = model.load(str(ROOT / "params.json"))
-
-
-def fake_season(days: int = 24) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Two teams meeting every other day, with players sitting at random."""
-    rng = np.random.default_rng(7)
-    positions = ["PG", "SG", "SF", "PF", "C", "C", "SG", "SF"]
-    rows, schedule = [], []
-    for day in range(days):
-        date = pd.Timestamp("2026-11-01") + pd.Timedelta(days=day * 2)
-        schedule.append(
-            {
-                "game_id": day,
-                "game_date": date.strftime("%Y-%m-%d"),
-                "game_date_time": f"{date:%Y-%m-%d} 19:00:00-05:00",
-                "home_abbreviation": "AAA",
-                "away_abbreviation": "BBB",
-                "status_type_completed": True,
-            }
-        )
-        for side, team in enumerate(("AAA", "BBB")):
-            for slot, pos in enumerate(positions):
-                if rng.random() < 0.15:
-                    continue
-                row = {
-                    "game_id": day,
-                    "date": date,
-                    "pid": side * 100 + slot + 1,
-                    "name": f"{team} Player{'abcdefgh'[slot]}",
-                    "pos": pos,
-                    "team": team,
-                    "opp": "BBB" if side == 0 else "AAA",
-                    "home": 1 - side,
-                    "min": float(rng.integers(14, 37)),
-                    "fga": 8.0,
-                }
-                row |= {s: float(rng.poisson(5)) for s in BASE_STATS}
-                row |= {c: sum(row[s] for s in p) for c, p in COMBOS.items()}
-                rows.append(row)
-    return pd.DataFrame(rows), pd.DataFrame(schedule)
+EMPTY = pd.DataFrame(columns=["game_id", "pid", "date", *board.RESULT_STATS])
 
 
 @pytest.mark.parametrize("price,need", [(-200, 2 / 3), (150, 0.4), (100, 0.5)])
@@ -62,31 +21,20 @@ def test_break_even_rate(price: int, need: float) -> None:
 
 
 def test_curve_matches_between_python_and_site() -> None:
-    """The site's chance matches the Python model for every stat."""
+    """The site's curve matches Python's for tight and wide spreads."""
     cases = [
-        [stat, mean, target, hits, 25]
-        for stat in STATS
+        [mean, spread, target]
         for mean in (0.8, 6.0, 24.0)
+        for spread in (1.0, 1.2, 3.3)
         for target in (1, 5, 20)
-        for hits in (0, 12, 25)
     ]
-    body = (
-        "return d.cases.map(([s,m,k,h,n])=>E.modelChance(d.models[s],m,k,h,n))"
-    )
-    models = {k: vars(v) for k, v in MODELS.items()}
-    site = run_js(body, {"cases": cases, "models": models})
-    for (stat, mean, target, hits, games), got in zip(cases, site):
-        want = model.chance(
-            MODELS[stat],
-            np.array([mean]),
-            target,
-            np.array([hits]),
-            np.array([games]),
-        )[0]
+    site = run_js("return d.map(c=>E.tail(...c))", cases)
+    for (mean, spread, target), got in zip(cases, site):
+        want = model.tail(np.array([mean]), spread, target)[0]
         assert got == pytest.approx(want, abs=1e-6)
 
 
-def test_projection_matches_between_python_and_site() -> None:
+def test_what_if_matches_between_python_and_site() -> None:
     """Replaying a day and building its board give the same projection."""
     games, schedule = fake_season()
     date = games.date.max()
@@ -103,9 +51,9 @@ def test_projection_matches_between_python_and_site() -> None:
         odds.Price(int(games.game_id.max()), int(p), "PTS", 5, -110, -110, "X")
         for p in rows.pid
     ]
-    data = board.build(
-        games, schedule, f"{date:%Y-%m-%d}", prices, injuries, MODELS, {}
-    )
+    text = f"{date:%Y-%m-%d}"
+    season = board.Season(games, schedule, EMPTY)
+    data = board.build(season, text, prices, injuries, MODELS, {}, {})
     body = (
         "const out=p=>p.status==='Out';"
         "return d.players.filter(p=>!out(p)).map(p=>[p.id,d.stats.map(s=>"
@@ -119,18 +67,21 @@ def test_projection_matches_between_python_and_site() -> None:
         assert got == pytest.approx(list(want), abs=0.02)
 
 
-def test_features_never_see_the_game_being_predicted() -> None:
-    """Changing a day's results must not change that day's inputs."""
-    games, _ = fake_season()
-    last = games.date == games.date.max()
-    changed = games.copy()
-    changed.loc[last, "PTS"] = 99.0
-    before, after = build_rows(games), build_rows(changed)
-    pick = before.date == games.date.max()
-    columns = ["PTS_mean", "PTS_recent", "PTS_gap", "PTS_opp", "gap_min"]
-    pd.testing.assert_frame_equal(
-        before.loc[pick, columns], after.loc[pick, columns]
+def test_site_starts_from_the_trained_projection() -> None:
+    """With the listed lineup the site shows the trained models' number."""
+    games, schedule = fake_season()
+    text = f"{games.date.max():%Y-%m-%d}"
+    pid = int(games.pid.iloc[0])
+    game = int(games.game_id.max())
+    price = odds.Price(game, pid, "PTS", 5, -110, -110, "X")
+    learned = {pid: {s: [7.25, 2.0] for s in STATS}}
+    season = board.Season(games, schedule, EMPTY)
+    data = board.build(season, text, [price], [], MODELS, {}, learned)
+    body = (
+        "const p=d.players.find(p=>p.learned);"
+        "return E.project(d,p,'PTS',[]).mean"
     )
+    assert run_js(body, data) == pytest.approx(7.25)
 
 
 def espn_item(name: str, target: float, price: str, pid: int = 7) -> dict:
@@ -170,108 +121,35 @@ def test_names_match_across_feeds() -> None:
 
 
 def test_settling_bets() -> None:
-    """Finished games settle legs; a player who sat is void."""
-    results = {"5": {"7": [21]}}
-    body = "return d.legs.map(l=>E.settle(l,d.results))"
-    leg = {"game": 5, "pid": 7, "statIndex": 0, "k": 20, "side": "over"}
+    """Finished games settle legs. Sitting out or an exact tie is void."""
+    results = {"5": {"7": [3, 21]}}
+    body = "return d.legs.map(l=>E.settle(l,d.results,['REB','PTS']))"
+    leg = {"game": 5, "pid": 7, "stat": "PTS", "k": 20, "side": "over"}
+    tie = {"game": 5, "pid": 7, "stat": "PTS", "line": 21, "side": "under"}
     legs = [leg, leg | {"side": "under"}, leg | {"pid": 8}, leg | {"game": 6}]
+    legs += [tie, tie | {"line": 21.5}, tie | {"line": 20}]
     got = run_js(body, {"legs": legs, "results": results})
-    assert got == ["won", "lost", "void", "open"]
+    assert got == ["won", "lost", "void", "open", "void", "won", "lost"]
 
 
-def test_book_wins_large_disagreements() -> None:
-    """Stats stop counting when they are far from the book's number."""
-    assert run_js("return E.blend(0.9,0.5,1)", None) == pytest.approx(0.5)
-    assert 0.5 < run_js("return E.blend(0.6,0.5,0.35)", None) < 0.6
-
-
-def test_trust_is_learned_and_has_to_be_earned() -> None:
-    """A model with real signal earns weight; noise stays at the floor."""
-    rng = np.random.default_rng(3)
-    size = 20000
-    book = rng.uniform(5, 25, size)
-    lean = rng.normal(0, 2, size)
-    noise = rng.normal(0, 4, size)
-    frame = pd.DataFrame(
-        {
-            "date": "2026-12-01",
-            "book": book,
-            "model": book + lean,
-            "spread": 3.0,
-            "actual": book + 0.4 * lean + noise,
-        }
-    )
-    assert grade.learn_trust(frame)["trust"] == pytest.approx(0.38, abs=0.04)
-    useless = frame.assign(actual=book + noise)
-    assert grade.learn_trust(useless)["trust"] == grade.TRUST_RANGE[0]
+def test_results_cover_every_tracked_stat() -> None:
+    """Slips can settle on shots and fouls as well as points."""
+    schedule = pd.DataFrame({"status_type_completed": [True], "game_id": [4]})
+    row = {s: n for n, s in enumerate(board.RESULT_STATS)}
+    row |= {"game_id": 4, "pid": 9, "date": "2026-12-20"}
+    games, _ = fake_season(2)
+    schedule["game_date"] = "2026-12-20"
+    season = board.Season(games, schedule, pd.DataFrame([row]))
+    data = board.build(season, "2026-12-21", [], [], MODELS, {}, {})
+    assert data["results"]["4"]["9"] == list(range(len(board.RESULT_STATS)))
+    assert {"PF", "FGA", "PTS", "PRA"} <= set(data["resultStats"])
 
 
 def test_book_mean_round_trips() -> None:
     """An even price at 18+ means the curve gives 18+ half the time."""
-    mean = grade.book_mean(odds.Price(1, 1, "PTS", 18, -110, -110, "X"), 3.2)
+    price = odds.Price(1, 1, "PTS", 18, -110, -110, "X")
+    mean = ladders.book_mean(price, 3.2)
     assert model.tail(np.array([mean]), 3.2, 18)[0] == pytest.approx(0.5)
-
-
-def test_grading_uses_the_last_price_before_tip(tmp_path: Path) -> None:
-    """Prices taken after tip-off are ignored."""
-    games, schedule = fake_season()
-    game = int(games.game_id.max())
-    date = f"{games.date.max():%Y-%m-%d}"
-    pid = int(games[games.game_id == game].pid.iloc[0])
-    header = pd.DataFrame(columns=list(grade.COLUMNS))
-    header.to_csv(tmp_path / "graded.csv", index=False)
-    tip = pd.Timestamp(schedule.game_date_time.iloc[-1])
-    for hours, target in ((-5, 3), (-1, 6), (1, 9)):
-        price = odds.Price(game, pid, "PTS", target, -110, -110, "X")
-        moment = (tip + pd.Timedelta(hours=hours)).to_pydatetime()
-        grade.write_snapshot(
-            tmp_path,
-            moment,
-            date,
-            [price],
-            {str(pid): {"PTS": 5.0}},
-            {game: tip.isoformat()},
-        )
-    graded = grade.update(tmp_path, games, schedule, MODELS)
-    assert list(graded.target) == [6]
-    again = grade.update(tmp_path, games, schedule, MODELS)
-    assert len(again) == 1
-
-
-def test_tonights_inputs_match_training_inputs() -> None:
-    """Live rows are built the same way as the rows used for training."""
-    games, schedule = fake_season()
-    extra = ("fg3a", "fta", "start", "pf", "pm", "scored", "conceded")
-    games = games.assign(**{name: 1.0 for name in extra})
-    date = games.date.max()
-    trained = wide.build_wide_rows(games)
-    trained = trained[trained.date == date].set_index("pid").sort_index()
-    played = set(games[games.date == date].pid)
-    text = f"{date:%Y-%m-%d}"
-    slate = board.slate(schedule, text)
-    out = set(games.pid) - played
-    live = wide.tonight_rows(games, slate, text, out)
-    live = live.set_index("pid").sort_index()
-    names = boost.inputs(trained.reset_index())
-    pd.testing.assert_frame_equal(
-        trained[names], live[names], check_dtype=False
-    )
-
-
-def test_site_starts_from_the_trained_projection() -> None:
-    """With the listed lineup the site shows the trees' own number."""
-    games, schedule = fake_season()
-    text = f"{games.date.max():%Y-%m-%d}"
-    pid = int(games.pid.iloc[0])
-    game = int(games.game_id.max())
-    price = odds.Price(game, pid, "PTS", 5, -110, -110, "X")
-    learned = {pid: dict.fromkeys(STATS, 7.25)}
-    data = board.build(games, schedule, text, [price], [], MODELS, {}, learned)
-    body = (
-        "const p=d.players.find(p=>p.learned);"
-        "return E.project(d,p,'PTS',[]).mean"
-    )
-    assert run_js(body, data) == pytest.approx(7.25)
 
 
 def test_curve_is_learned_from_the_books_ladder() -> None:
@@ -296,6 +174,6 @@ def test_curve_is_learned_from_the_books_ladder() -> None:
             for q in (fair, 1 - fair)
         ]
         prices.append(odds.Price(1, pid, "PTS", middle, *sides, "X"))
-    fitted = grade.match_ladders(prices, MODELS)
+    fitted = ladders.match_ladders(prices, MODELS)
     assert fitted["PTS"].ladder == pytest.approx(truth, abs=0.15)
     assert fitted["REB"].ladder == MODELS["REB"].spread

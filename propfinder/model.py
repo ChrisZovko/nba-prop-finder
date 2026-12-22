@@ -1,8 +1,7 @@
-"""Projection model: expected stat line, then the chance of each number.
+"""The simple model behind "what if he sits?", and the shared curve.
 
-Step 1 predicts a player's expected output with a small linear model.
-Step 2 turns that into a chance of reaching any line with a negative
-binomial curve, nudged by the player's own season hit rate.
+The trained models give the main projection. This small linear one says
+how much to move it when a person switches a teammate in or out.
 """
 
 from __future__ import annotations
@@ -13,30 +12,14 @@ from dataclasses import asdict, dataclass
 import numpy as np
 import pandas as pd
 from scipy.stats import nbinom, poisson
-from sklearn.linear_model import LogisticRegression, Ridge
 
 from propfinder.features import FULL_LOAD_MINUTES, STATS
 
 TRAIN_MIN_GAMES = 15
 TRAIN_MIN_MINUTES = 12.0
 MINUTES_KEY = "MIN"
-HIT_PRIOR_GAMES = 15
 MIN_EXPECTED = 0.05
 FEATURES = ("mean", "form", "minutes", "gap", "opp", "home", "b2b", "one")
-LADDERS: dict[str, range] = {
-    "PTS": range(4, 46, 3),
-    "REB": range(2, 16),
-    "AST": range(1, 14),
-    "FG3M": range(1, 7),
-    "STL": range(1, 4),
-    "BLK": range(1, 4),
-    "TOV": range(1, 6),
-    "PRA": range(10, 56, 5),
-    "PR": range(8, 48, 4),
-    "PA": range(8, 48, 4),
-    "RA": range(3, 22, 2),
-    "STOCKS": range(1, 5),
-}
 
 
 @dataclass(frozen=True)
@@ -45,9 +28,6 @@ class StatModel:
 
     weights: list[float]
     spread: float
-    curve: float
-    history: float
-    offset: float
     book_spread: float = 0.0
 
     @property
@@ -117,92 +97,35 @@ def tail(mean: np.ndarray, spread: float, target: int) -> np.ndarray:
     return nbinom.sf(target - 1, mean / (spread - 1), 1 / spread)
 
 
-def _logit(odds_of: np.ndarray) -> np.ndarray:
-    """Log-odds, kept away from 0 and 1."""
-    safe = np.clip(odds_of, 0.003, 0.997)
-    return np.log(safe / (1 - safe))
-
-
-def blend_inputs(
-    curve: np.ndarray, hits: np.ndarray, games: np.ndarray
-) -> np.ndarray:
-    """Pair the curve's chance with the steadied season hit rate."""
-    steady = (hits + HIT_PRIOR_GAMES * curve) / (games + HIT_PRIOR_GAMES)
-    return np.column_stack([_logit(curve), _logit(steady)])
-
-
-def chance(
-    model: StatModel,
-    mean: np.ndarray,
-    target: int,
-    hits: np.ndarray,
-    games: np.ndarray,
-) -> np.ndarray:
-    """Return the final chance of reaching at least `target`."""
-    inputs = blend_inputs(tail(mean, model.spread, target), hits, games)
-    score = inputs @ np.array([model.curve, model.history]) + model.offset
-    return 1 / (1 + np.exp(-score))
-
-
 def usable(rows: pd.DataFrame) -> pd.DataFrame:
     """Keep player-games with enough history to learn from."""
     keep = (rows.n >= TRAIN_MIN_GAMES) & (rows.min_mean >= TRAIN_MIN_MINUTES)
     return rows[keep].reset_index(drop=True)
 
 
+def _ridge(inputs: np.ndarray, actual: np.ndarray) -> np.ndarray:
+    """Least squares, held back slightly so no weight runs away."""
+    square = inputs.T @ inputs + np.eye(inputs.shape[1])
+    return np.linalg.solve(square, inputs.T @ actual)
+
+
 def fit(rows: pd.DataFrame) -> dict[str, StatModel]:
     """Fit every stat on past player-games."""
     rows = usable(rows)
     inputs, actual = minutes_design(rows), rows["min"].to_numpy(float)
-    weights = Ridge(1.0, fit_intercept=False).fit(inputs, actual).coef_
-    minutes = StatModel([round(float(w), 5) for w in weights], 0, 0, 0, 0)
+    weights = _ridge(inputs, actual)
+    minutes = StatModel([round(float(w), 5) for w in weights], 0)
     rows = with_minutes(rows, minutes)
     return {MINUTES_KEY: minutes} | {s: _fit_stat(rows, s) for s in STATS}
 
 
 def _fit_stat(rows: pd.DataFrame, stat: str) -> StatModel:
-    """Fit one stat's projection, spread and blend."""
+    """Fit one stat's projection and spread."""
     inputs, actual = design(rows, stat), rows[stat].to_numpy(float)
-    weights = Ridge(1.0, fit_intercept=False).fit(inputs, actual).coef_
+    weights = _ridge(inputs, actual)
     mean = np.clip(inputs @ weights, MIN_EXPECTED, None)
-    return StatModel(
-        weights=[round(float(w), 5) for w in weights],
-        **fit_chances(rows, stat, mean),
-    )
-
-
-def fit_chances(
-    rows: pd.DataFrame, stat: str, mean: np.ndarray
-) -> dict[str, float]:
-    """Learn how to turn expected output into honest chances."""
-    actual = rows[stat].to_numpy(float)
     spread = max(1.0, float(np.mean((actual - mean) ** 2 / mean)))
-    xs, ys = [], []
-    games = rows.n.to_numpy(float)
-    for target in LADDERS[stat]:
-        curve = tail(mean, spread, target)
-        hits = count_hits(rows, stat, target)
-        close = (curve > 0.03) & (curve < 0.97)
-        xs.append(blend_inputs(curve, hits, games)[close])
-        ys.append((actual >= target)[close])
-    blend = LogisticRegression(C=100).fit(np.vstack(xs), np.concatenate(ys))
-    return {
-        "spread": round(spread, 4),
-        "curve": round(float(blend.coef_[0][0]), 4),
-        "history": round(float(blend.coef_[0][1]), 4),
-        "offset": round(float(blend.intercept_[0]), 4),
-    }
-
-
-def count_hits(rows: pd.DataFrame, stat: str, target: int) -> np.ndarray:
-    """Count each player's earlier games that reached the target."""
-    return np.array(
-        [
-            sum(v >= target for v in values)
-            for values in rows[f"{stat}_values"]
-        ],
-        dtype=float,
-    )
+    return StatModel([round(float(w), 5) for w in weights], round(spread, 4))
 
 
 def save(models: dict[str, StatModel], path: str) -> None:

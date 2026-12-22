@@ -1,29 +1,20 @@
 # NBA prop finder
 
-Compares NBA player prop prices, including alternates, with an estimated
-chance built from this season's games and tonight's lineups.
+Checks every NBA player prop it can find against a trained model, then shows
+the ones that look mispriced: PrizePicks slips first, sportsbook prices next.
+Live at https://chriszovko.github.io/nba-prop-finder/.
 
-## Run it on your computer
+## Put it on an iPhone
 
-    pip install -r requirements.txt
-    python -m propfinder.refresh
-    python -m http.server 8000 -d web
+1. Open the link above in Safari.
+2. Tap Share, then "Add to Home Screen", then Add.
 
-Then open http://localhost:8000.
-
-## Put it online with automatic updates (free)
-
-1. Create a GitHub repository and push this folder to it.
-2. In the repository, open Settings, then Pages, and set Source to
-   "GitHub Actions".
-3. Open the Actions tab, choose "Refresh board" and press "Run workflow".
-
-It then updates about every half hour. GitHub can start runs late. The site is public to anyone
-with the link. Each person's bets stay in their own browser.
+It opens like an app and keeps the last board when there is no signal.
 
 ## Switch on Best bets (free)
 
-The Best bets page compares many sportsbooks at once, which needs a price key.
+PrizePicks works without this. Best bets compares many sportsbooks at once,
+which needs a price key.
 
 1. Go to https://prop-line.com, enter an email and copy the key. The free
    plan allows 1,000 requests a day and asks for no card.
@@ -34,91 +25,115 @@ The Best bets page compares many sportsbooks at once, which needs a price key.
 
 Never put a key in a file or a chat. A key from The Odds API also works, as
 `ODDS_API_KEY`. That service charges per market, so its credits are spread
-evenly over the month. With both keys, the two sets of prices are combined.
+evenly over the month.
 
-With no key the site shows DraftKings prices from ESPN's public feed. That
-feed is undocumented and could change without notice.
+## How it works
+
+1. **Memory.** `memory.py` replays every box score since 2011-12. Older games
+   fade at five different speeds, and last season counts for less. Before a
+   game it describes each player in about 260 numbers.
+2. **Projection.** `projector.py` predicts minutes first, then 14 box-score
+   counts. Each is the average of boosted trees and six small neural
+   networks, trained only on finished seasons.
+3. **The books' knowledge.** `evidence.py` compares our numbers with the
+   books' and moves every stat. A points line above ours also raises shots,
+   free throws and turnovers. That is how PrizePicks' odder stats get checked.
+4. **Weighing.** `learner.py` is a small rule that says how far to trust each
+   gap. It started from past results and updates after every finished day.
+5. **Picks.** `pickem.py` keeps each player's best PrizePicks line.
+   `market.py` keeps sportsbook prices worth 3% or more, at most three per
+   game, and stops five hours before tip-off (two on the exchanges).
+6. **Record.** Every pick shown is saved in `archive/` at the line or price it
+   had, then graded. If PrizePicks picks stop paying, the chances shown fall
+   and the page empties itself.
+
+## Does it work
+
+Every test below judged each day using only what was known before it. Ranges
+are 95%, resampling whole games or days.
+
+**PrizePicks, October 28 to December 20, 2026** (lines from about 7 AM)
+
+| What | Count | Result | Likely range |
+|---|---|---|---|
+| Picks the page would have shown | 2,499 | 58.5% hit | 56.5% to 60.4% |
+| Needed for a 6-pick Flex | | 54.2% | |
+| Every 6-pick Flex slip, in order | 395 | $1.74 back per $1 | $1.24 to $2.29 |
+
+The hit rate alone points to about $1.45 back per $1, so some of the $1.74
+was luck. Using only sportsbook numbers recorded hours before the lines gave
+the same hit rate. Two things could not be checked: whether Less was open on
+every line, and what each state pays. The test also could not see that day's
+injury news, which the live app uses.
+
+**Sportsbooks**
+
+| What | Bets | Return per $1 | Likely range |
+|---|---|---|---|
+| 8:45 AM prices, the live rule | 824 | +7.1% | +0.8% to +13.5% |
+| 8:45 AM, everything worth 2% or more | 3,064 | +5.3% | +1.6% to +8.9% |
+| - FanDuel and DraftKings only | 1,751 | +6.0% | +1.3% to +10.9% |
+| Prices from the night before | 497 | +9.0% | +0.6% to +17.3% |
+| Prices within 5 hours of tip-off | 1,446 | about 0% | -5% to +5% |
+| A typical sportsbook prop | | -6.6% | |
+
+**How good are the projections?** Averaged with the books' own numbers they
+came out ahead of the books alone on all five main stats this season. On
+their own they are level with the books on threes and up to 1.4% worse on
+the other four.
+
+The PrizePicks hit rate was 60% through mid-November, 58% in late November
+and 56.5% in December. That may be chance, but plan on less than the average.
+The sportsbook rule returned about 7% in each of those three stretches.
+
+**What did not work:** late prices, betting on our projection alone, chasing
+prices after they move, arbitrage, and Kalshi after its fee.
+
+People who win this way often get their entry or bet sizes cut.
+
+## Run it on a computer
+
+    pip install -r requirements.txt
+    python -m propfinder.refresh
+    python -m http.server 8000 -d web
+
+Then open http://localhost:8000. The online copy updates about every half
+hour through GitHub Actions, though GitHub can start runs late. The site is
+public to anyone with the link. Each person's bets stay in their own browser.
+
+To retrain once a season, or after changing the inputs:
+
+    pip install -r requirements-train.txt
+    python -m propfinder.train
+    pytest
 
 ## What is where
 
 | File | Job |
 |---|---|
-| `propfinder/features.py` | Box scores into pre-game features |
-| `propfinder/wide.py` | The wider inputs for the trained model |
-| `propfinder/boost.py` | The trained model (boosted trees) |
-| `propfinder/model.py` | Simple model, and turning projections into chances |
-| `propfinder/odds.py` | DraftKings prices from ESPN |
-| `propfinder/feeds.py` | Prices from many books at once |
-| `propfinder/market.py` | The Best bets rule |
-| `propfinder/paper.py` | The paper record, and learning from each day |
-| `propfinder/value.py` | Runs the Best bets scan |
-| `propfinder/board.py` | Builds `web/data.json` |
 | `propfinder/refresh.py` | Runs the whole update |
-| `propfinder/grade.py` | Grades past lines and learns how much to trust the model |
-| `propfinder/train.py` | Retrains everything |
-| `models/`, `params.json` | The trained model |
-| `market.json` | What the Best bets rule has learned |
-| `web/` | The site, including the same scoring in the browser |
-| `archive/` | Saved prices, `graded.csv`, and `paper.csv` with every pick |
+| `propfinder/history.py`, `records.py`, `memory.py` | Box scores into inputs |
+| `propfinder/tonight.py`, `projector.py` | Projections for upcoming games |
+| `propfinder/train.py` | Retrains the models in `models/` |
+| `propfinder/evidence.py`, `learner.py` | Weighing us against the books |
+| `propfinder/pickem.py` | PrizePicks lines, slips and record |
+| `propfinder/market.py`, `paper.py` | Sportsbook picks and record |
+| `propfinder/value.py` | Ties the prices, rules and records together |
+| `propfinder/feeds.py`, `odds.py` | Price services and ESPN |
+| `propfinder/board.py`, `features.py`, `model.py`, `ladders.py` | All lines page, and "what if he sits" |
+| `rules.json` | Everything learned about how far to trust a gap |
+| `web/` | The site. `engine.js` is the math, `proof.js` the test results it quotes |
+| `archive/` | Saved prices, `pickem.csv` and `paper.csv` with every pick |
 
-## The Best bets rule
+## Where the data comes from
 
-1. Turn every book's line and price into the number it expects.
-2. Take the middle of the books. Move it the way closing numbers tend to
-   move, toward the sharper books and a little toward our own projection.
-3. Allow for overs costing about 1 to 2 points more than they should.
-4. Flag an under when a price returns at least 3% on that basis. Keep one
-   pick per player and three per game. Use game-day prices only, and stop
-   five hours before tip-off, or two hours on the exchanges.
+- Box scores, schedules and closing lines: [sportsdataverse hoopR](https://github.com/sportsdataverse/hoopR-nba-data)
+- Daily PrizePicks lines: [enkday/prizepicks-data-mirror](https://github.com/enkday/prizepicks-data-mirror), which publishes them for others to use
+- DraftKings lines, game lines and injuries: ESPN's public feeds, which are undocumented and could change
+- Other prices: PropLine and The Odds API, with your own key
+- Past prices for testing, none of them copied here: NBA-Props by KyShiesty919,
+  NBA-model by bviolino93, nba-odds by darcyedmiston and the props backtest by
+  blip123711. Notes in nba-props by merrittocratic helped decide what to test.
 
-Every pick goes into `archive/paper.csv` at the price it had when first seen.
-Picks from the night before are saved there too, but not shown on the site.
-It is graded against the result and against the last prices before tip-off.
-Finished days are added to `market.json`, so the rule keeps learning.
-
-## Does it make money
-
-Tested on real prices, judging each day with only what was known before it:
-
-| Test | Picks | Return per $1 | Likely range |
-|---|---|---|---|
-| This season, Nov 8 to Dec 20, 2026 | 1,247 | +2.8% | -3.3% to +8.7% |
-| - Novig and ProphetX, about 6 hours out | 479 | +6.7% | -2.9% to +16.0% |
-| - Sportsbooks in the morning | 616 | +2.8% | -5.0% to +10.2% |
-| - Sportsbooks the night before | 152 | -9.5% | -26.0% to +6.2% |
-| All 1,247 against the last prices | | +4.8% | +4.1% to +5.5% |
-| 2023-24 to 2025-26, simple version | 503 | +11.4% | +2.3% to +20.4% |
-| A typical sportsbook prop | | -6.6% | |
-
-It is promising, not proven. The first range still includes losing, and picks
-since November 16 only broke even. That test took its over allowance from
-earlier seasons alone. The live rule also uses this season's results, which
-would have returned +4.0% on 1,101 picks. The older picks had already been
-filtered by another bettor's model. The return has fallen every season.
-Exchange prices may only be good for small amounts.
-
-What did not work: overs, late sportsbook prices, betting on our own
-projection alone, chasing prices after the market moves, arbitrage, and Kalshi
-after its fee.
-
-The main board is a research tool and has shown no edge. On 766 DraftKings
-lines, $1 bets on its 5-point gaps lost $21.51 over 211 bets. How much its
-stats count is learned from `archive/graded.csv`.
-
-Retrain the projections once a season, or after changing inputs:
-
-    python -m propfinder.train 2021 2022 2023 2024 2025 2026
-
-## Thanks
-
-The rule was tested on prices these public projects shared: NBA-Props by
-KyShiesty919, nba-odds by darcyedmiston, NBA-model by bviolino93, and the
-props backtest by blip123711. The nba-props notes by merrittocratic helped
-decide what to test. Box scores come from SportsDataverse. None of their code
-or data is in this repository.
-
-## Tests
-
-    python -m pytest
-
-Node is needed for the tests that compare the site with Python.
+For adults of legal betting age. If betting stops being fun, call or text
+1-800-GAMBLER.

@@ -22,6 +22,7 @@ from pathlib import Path
 import pandas as pd
 
 from propfinder.odds import clean_name, get_json
+from propfinder.pickem import LESS, MORE, Offer
 
 PROPLINE = "https://api.prop-line.com/v1/sports/basketball_nba"
 ODDS_API = "https://api.the-odds-api.com/v4/sports/basketball_nba"
@@ -32,6 +33,13 @@ MARKETS = {
     "player_threes": "FG3M",
     "player_points_rebounds_assists": "PRA",
 }
+PICKEM = "prizepicks"
+PICKEM_MARKETS = MARKETS | {
+    "player_steals": "STL",
+    "player_blocks": "BLK",
+    "player_turnovers": "TOV",
+}
+PICKEM_SIDES = {"over": MORE, "under": LESS, "more": MORE, "less": LESS}
 BOOKS = {
     "fanduel": "FanDuel",
     "draftkings": "DraftKings",
@@ -79,6 +87,15 @@ class Report:
     books: list[str] = field(default_factory=list)
     left: str = ""
     error: str = ""
+
+
+@dataclass
+class Haul:
+    """Everything one service returned."""
+
+    report: Report
+    quotes: list[Quote] = field(default_factory=list)
+    offers: list[Offer] = field(default_factory=list)
 
 
 def decimal(american: float) -> float:
@@ -129,6 +146,32 @@ def _read_market(
             continue
         seen = sides.setdefault((pid, stat, line), {})
         seen[side] = max(seen.get(side, 0.0), after_fee(book, outcome))
+
+
+def parse_offers(
+    event: dict, game_id: int, ids: dict[str, int], seen: str
+) -> list[Offer]:
+    """Read PrizePicks' standard lines and which sides are open."""
+    sides: dict[tuple, set[str]] = {}
+    for block in event.get("bookmakers", []):
+        if block.get("key") != PICKEM:
+            continue
+        for market in block.get("markets", []):
+            stat = PICKEM_MARKETS.get(market.get("key", ""))
+            if stat is None or stat == "PRA" or market.get("suspended_at"):
+                continue
+            for outcome in market.get("outcomes", []):
+                pid = ids.get(clean_name(outcome.get("description") or ""))
+                side = PICKEM_SIDES.get(str(outcome.get("name")).lower())
+                normal = outcome.get("dfs_odds_type") == "standard"
+                line = outcome.get("point")
+                if normal and None not in (pid, side, line):
+                    key = (pid, stat, float(line))
+                    sides.setdefault(key, set()).add(str(side))
+    return [
+        Offer(game_id, *key, seen, tuple(sorted(open_)))
+        for key, open_ in sides.items()
+    ]
 
 
 def _real(price: object) -> bool:
@@ -213,25 +256,27 @@ def _collect(
     secret: dict[str, str],
     pairs: list[tuple[str, int]],
     ids: dict[str, int],
-) -> tuple[list[Quote], Report]:
+) -> Haul:
     """Download each game, keeping what arrived if one of them fails."""
-    report, quotes = Report(name), []
-    text = urllib.parse.urlencode(query)
+    haul, text = Haul(Report(name)), urllib.parse.urlencode(query)
+    report = haul.report
     for event_id, game_id in pairs:
         url = f"{base}/events/{event_id}/odds?{text}"
         try:
             event, headers = get_json(url, secret)
             found = parse_event(event, game_id, ids)
+            seen = pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds")
+            haul.offers += parse_offers(event, game_id, ids, seen)
         except (*FEED_TROUBLE, *ODD_SHAPE) as error:
             report.error = _plain(error)
             continue
-        quotes += found
+        haul.quotes += found
         report.games += bool(found)
         report.left = _left(headers) or report.left
-    report.prices = len(quotes)
+    report.prices = len(haul.quotes)
     names = VENUES | OFFSHORE
-    report.books = sorted({names[q.book] for q in quotes})
-    return quotes, report
+    report.books = sorted({names[q.book] for q in haul.quotes})
+    return haul
 
 
 def _plain(error: Exception) -> str:
@@ -250,15 +295,15 @@ def _left(headers: dict[str, str]) -> str:
 
 def fetch_propline(
     games: list[dict], homes: dict[int, str], ids: dict[str, int]
-) -> tuple[list[Quote], Report]:
+) -> Haul:
     """Collect every wanted price from PropLine."""
     secret = {"X-API-Key": os.environ["PROPLINE_KEY"].strip()}
     try:
         events, _ = get_json(f"{PROPLINE}/events", secret)
         pairs = match_events(events, games, homes)
     except (*FEED_TROUBLE, *ODD_SHAPE) as error:
-        return [], Report("PropLine", error=_plain(error))
-    query = {"markets": ",".join(MARKETS), "includeFees": "true"}
+        return Haul(Report("PropLine", error=_plain(error)))
+    query = {"markets": ",".join(PICKEM_MARKETS), "includeFees": "true"}
     return _collect("PropLine", PROPLINE, query, secret, pairs, ids)
 
 
@@ -267,7 +312,7 @@ def fetch_odds_api(
     homes: dict[int, str],
     ids: dict[str, int],
     meter: Meter,
-) -> tuple[list[Quote], Report]:
+) -> Haul:
     """Collect main lines from The Odds API within today's ration."""
     key = {"apiKey": os.environ["ODDS_API_KEY"].strip()}
     try:
@@ -276,7 +321,7 @@ def fetch_odds_api(
         )
         matched = match_events(events, games, homes)
     except (*FEED_TROUBLE, *ODD_SHAPE) as error:
-        return [], Report("The Odds API", error=_plain(error))
+        return Haul(Report("The Odds API", error=_plain(error)))
     query = key | {
         "markets": ",".join(MARKETS),
         "bookmakers": ",".join(WANTED),

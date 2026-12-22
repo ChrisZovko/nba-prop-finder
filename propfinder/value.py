@@ -1,90 +1,168 @@
-"""The best-bets scan: every book, today and tomorrow, plus its record.
+"""The value scan: PrizePicks and every sportsbook, plus the record.
 
-Ties together the price feeds, the market's shared number, the paper
-record and the block of data the website reads.
+Ties together the prices, our projections, the books' own numbers, the
+learned rules and the block of data the website reads.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from itertools import product
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
-from propfinder import feeds, market, paper
-from propfinder.feeds import BOOKS, EXCHANGES, OFFSHORE, VENUES, Quote, Report
+from propfinder import evidence, feeds, learner, market, odds, paper, pickem
+from propfinder.evidence import Evidence
+from propfinder.feeds import EXCHANGES, VENUES, Quote, Report
+from propfinder.learner import Learner
+from propfinder.market import Key, Middle
 from propfinder.odds import Price, clean_name
+from propfinder.stats import SUMS, add_up
 
 LOG = logging.getLogger("propfinder")
 AMERICAN_EVEN = 2.0
-SIDES = ("under", "over")
+ESPN_BOOK = "draftkings"
+LAST_GAMES = 10
+CHART_GAMES = 20
+
+Player = tuple[int, int]
+Results = dict[Key, float]
 
 
-@dataclass(frozen=True)
-class Files:
-    """Where the learned settings and the paper record live."""
+@dataclass
+class Rules:
+    """Everything the scan has learned, kept in one file."""
 
-    settings: Path
-    archive: Path
+    path: Path
+    evidence: Evidence
+    books: Learner
+    pickem: Learner
+    shown: Learner
 
-    @property
-    def log(self) -> Path:
-        """The paper bets."""
-        return self.archive / "paper.csv"
+    def save(self) -> None:
+        """Write the parts that keep learning."""
+        raw = json.loads(self.path.read_text(encoding="utf-8"))
+        for name in ("books", "pickem", "shown"):
+            raw[name] = getattr(self, name).pack()
+        self.path.write_text(json.dumps(raw), encoding="utf-8")
+
+
+def load_rules(path: Path) -> Rules:
+    """Read the learned rules."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    learned = [learner.unpack(raw[n]) for n in ("books", "pickem", "shown")]
+    return Rules(path, evidence.load(path), *learned)
 
 
 @dataclass(frozen=True)
 class Slate:
-    """Upcoming games, and what our model says about them."""
+    """Upcoming games, and our projection for each player in them."""
 
     games: list[dict]
     dates: dict[int, str]
     homes: dict[int, str]
-    hints: dict[market.Key, market.Hint]
+    means: dict[Player, dict[str, float]]
 
 
 @dataclass(frozen=True)
 class Season:
-    """Box scores so far, and which games are over."""
+    """This season's box scores, and which games are over."""
 
-    games: pd.DataFrame
+    box: pd.DataFrame
     finished: set[int]
 
     def ids(self) -> dict[str, int]:
         """Player ids by simplified name."""
         return {
             clean_name(name): int(pid)
-            for pid, name in zip(self.games.pid, self.games.name)
+            for pid, name in zip(self.box.pid, self.box.name)
         }
 
     def names(self) -> dict[int, tuple[str, str]]:
         """Each player's name and latest team."""
-        last = self.games.drop_duplicates("pid", keep="last")
+        last = self.box.drop_duplicates("pid", keep="last")
         return {
-            int(r.pid): (r.name_, r.team)
-            for r in last.rename(columns={"name": "name_"}).itertuples()
+            int(row["pid"]): (row["name"], row["team"])
+            for row in last.to_dict("records")
         }
 
-    def results(self) -> dict[tuple[int, int, str], float]:
+    def results(self) -> Results:
         """Final numbers for finished games."""
-        done = self.games[self.games.game_id.isin(self.finished)]
+        done = self.box[self.box.game_id.isin(self.finished)]
+        stats = sorted({*market.CURVES, *pickem.KINDS})
         return {
             (int(row["game_id"]), int(row["pid"]), stat): float(row[stat])
             for row in done.to_dict("records")
-            for stat in market.CURVES
+            for stat in stats
         }
 
 
+@dataclass
+class Prices:
+    """All the prices one refresh collected."""
+
+    quotes: list[Quote]
+    offers: list[pickem.Offer]
+    reports: list[Report]
+
+
+def from_espn(prices: list[Price]) -> list[Quote]:
+    """Treat ESPN's DraftKings lines like any other book's."""
+
+    def total(price: int | None) -> float | None:
+        return feeds.decimal(price) if price else None
+
+    return [
+        Quote(
+            p.game_id,
+            p.pid,
+            p.stat,
+            p.target - 0.5,
+            ESPN_BOOK,
+            total(p.over),
+            total(p.under),
+        )
+        for p in prices
+        if p.stat in market.CURVES
+    ]
+
+
+def upcoming_game(slate: Slate, season: Season) -> dict[int, dict]:
+    """The next game for every player on a team that plays."""
+    by_team: dict[str, dict] = {}
+    for game in slate.games:
+        for team in (game["home"], game["away"]):
+            by_team.setdefault(team, game)
+    return {
+        pid: by_team[team]
+        for pid, (_, team) in season.names().items()
+        if team in by_team
+    }
+
+
+def mirror_offers(slate: Slate, season: Season) -> list[pickem.Offer]:
+    """Read the public daily copy of PrizePicks' board."""
+    try:
+        payload, _ = odds.get_json(pickem.MIRROR)
+        games = upcoming_game(slate, season)
+        return pickem.read_mirror(payload, season.ids(), games)
+    except (*feeds.FEED_TROUBLE, *feeds.ODD_SHAPE) as error:
+        LOG.warning("No PrizePicks copy: %s", type(error).__name__)
+        return []
+
+
 def collect(
-    slate: Slate, ids: dict[str, int], meter: feeds.Meter
-) -> tuple[list[Quote], list[Report]]:
-    """Ask every service that has a key for prices."""
-    calls: list[tuple[str, Callable]] = [
+    slate: Slate, season: Season, espn: list[Price], meter: feeds.Meter
+) -> Prices:
+    """Ask every source for prices. Only two of them need a key."""
+    ids = season.ids()
+    calls: list[tuple[str, Callable[[], feeds.Haul]]] = [
         (
             "PROPLINE_KEY",
             lambda: feeds.fetch_propline(slate.games, slate.homes, ids),
@@ -94,34 +172,37 @@ def collect(
             lambda: feeds.fetch_odds_api(slate.games, slate.homes, ids, meter),
         ),
     ]
-    replies = [call() for key, call in calls if os.environ.get(key)]
-    for _, report in replies:
-        LOG.info("%s", report)
-    return feeds.merge(q for q, _ in replies), [r for _, r in replies]
+    hauls = [call() for key, call in calls if os.environ.get(key)]
+    for haul in hauls:
+        LOG.info("%s", haul.report)
+    offers = [mirror_offers(slate, season), *(h.offers for h in hauls)]
+    return Prices(
+        feeds.merge([*(h.quotes for h in hauls), from_espn(espn)]),
+        pickem.newest(offers),
+        [h.report for h in hauls],
+    )
 
 
-def american(odds: float) -> int:
+def american(price: float) -> int:
     """Turn total return per $1 into an American price."""
-    if odds >= AMERICAN_EVEN:
-        return round((odds - 1) * 100)
-    return round(-100 / (odds - 1))
+    if price >= AMERICAN_EVEN:
+        return round((price - 1) * 100)
+    return round(-100 / (price - 1))
 
 
-def board_prices(quotes: list[Quote], games: set[int]) -> list[Price]:
-    """Give the main board every price a New Yorker can use."""
-    return [
-        Price(
-            q.game_id,
-            q.pid,
-            q.stat,
-            market.reach(q.line),
-            american(q.over) if q.over else None,
-            american(q.under) if q.under else None,
-            VENUES[q.book],
-        )
-        for q in quotes
-        if q.book in VENUES and q.game_id in games
-    ]
+def board_prices(
+    espn: list[Price], quotes: list[Quote], games: set[int]
+) -> list[Price]:
+    """Give the main board every price a New Yorker can use, once each."""
+    lines = {(p.pid, p.stat, p.target, p.book): p for p in espn}
+    for q in quotes:
+        if q.book in VENUES and q.game_id in games:
+            key = (q.pid, q.stat, market.reach(q.line), VENUES[q.book])
+            sides = [american(o) if o else None for o in (q.over, q.under)]
+            old = lines.get(key)
+            if old is None or old.under is None:
+                lines[key] = Price(q.game_id, *key[:3], *sides, key[3])
+    return list(lines.values())
 
 
 def hours_away(games: list[dict], now: datetime) -> dict[int, float]:
@@ -133,102 +214,207 @@ def hours_away(games: list[dict], now: datetime) -> dict[int, float]:
     }
 
 
-def catch_up(files: Files, season: Season) -> pd.DataFrame:
-    """Grade finished paper bets and learn from finished days."""
-    settings = market.load(files.settings)
-    results = season.results()
-    log = paper.grade(
-        paper.read_log(files.log),
-        files.archive,
+def improve(
+    slate: Slate, middles: dict[Key, float], rules: Rules
+) -> dict[Player, dict[str, float]]:
+    """Let the books' numbers move our projections."""
+    books: dict[Player, dict[str, float]] = {}
+    for (game, pid, stat), mean in middles.items():
+        books.setdefault((game, pid), {})[stat] = mean
+    out = {}
+    for player, means in slate.means.items():
+        moved = rules.evidence.update(means, books.get(player, {}))
+        for name, parts in SUMS.items():
+            if name not in rules.evidence.pull:
+                moved[name] = add_up(moved, parts)
+        out[player] = moved
+    return out
+
+
+def read_market(
+    numbers: dict[Key, dict[str, float]],
+    middles: dict[Key, float],
+    means: dict[Player, dict[str, float]],
+    rules: Rules,
+) -> dict[Key, Middle]:
+    """Put our number beside the books' for every stat they price."""
+    out = {}
+    for (game, pid, stat), median in middles.items():
+        mine = means.get((game, pid))
+        if mine is None:
+            continue
+        spread = rules.evidence.spread(stat, mine[stat], mine["MIN"])
+        books = tuple(
+            b for b in market.REFERENCE if b in numbers[game, pid, stat]
+        )
+        out[game, pid, stat] = Middle(
+            game, pid, stat, median, mine[stat], spread, books
+        )
+    return out
+
+
+def rate_offers(
+    offers: list[pickem.Offer],
+    means: dict[Player, dict[str, float]],
+    rules: Rules,
+) -> list[pickem.Rated]:
+    """Work out both sides of every PrizePicks line."""
+    chances = {}
+    for o in offers:
+        mine = means.get((o.game_id, o.pid))
+        if mine:
+            mean = mine[o.stat]
+            over = rules.evidence.chance_over(
+                o.stat, mean, mine["MIN"], o.line
+            )
+            chances[o.game_id, o.pid, o.stat] = (mean, 1 - over)
+    return pickem.rate(offers, chances, rules.pickem)
+
+
+def facts(
+    picks: list[pickem.Rated], box: pd.DataFrame
+) -> dict[tuple[int, str], dict]:
+    """How often each pick would have landed this season."""
+    out = {}
+    for pick in picks:
+        o = pick.offer
+        values = box.loc[box.pid == o.pid, o.stat].to_numpy(float)
+        won = values > o.line if pick.side == pickem.MORE else values < o.line
+        out[o.pid, o.stat] = {
+            "average": round(float(values.mean()), 1),
+            "games": len(values),
+            "hits": int(won.sum()),
+            "last": [int(won[-LAST_GAMES:].sum()), len(won[-LAST_GAMES:])],
+            "values": values[-CHART_GAMES:].astype(int).tolist(),
+        }
+    return out
+
+
+def catch_up(
+    archive: Path, season: Season, rules: Rules
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Grade both records and learn from every finished day."""
+    results, box = season.results(), season.box
+    bets = paper.grade(
+        paper.read_log(archive / "paper.csv"),
+        archive,
         results,
         season.finished,
-        settings,
+    )
+    picks = pickem.grade(
+        pickem.read_log(archive / "pickem.csv"), results, season.finished
     )
     learned = False
-    for path in sorted(files.archive.glob("market_*_late.json.gz")):
-        date = path.name.split("_")[1]
-        played = season.games[season.games.date.astype(str).str[:10] == date]
-        if len(played) and set(played.game_id) <= season.finished:
-            learned |= paper.learn(settings, files.archive, date, results)
+    for date, games in box.groupby("date").game_id:
+        if set(games) <= season.finished:
+            learned |= paper.learn(rules.books, archive, date, results)
+            learned |= pickem.learn(rules.pickem, archive, date, results)
+            learned |= pickem.learn_shown(rules.shown, picks, date)
     if learned:
-        market.save(settings, files.settings)
-    return log
+        rules.save()
+    return bets, picks
 
 
 def scan(
-    slate: Slate, season: Season, files: Files, now: datetime
-) -> tuple[dict, list[Quote]]:
-    """Run the whole scan. Returns the site's data and the quotes."""
-    log = catch_up(files, season)
-    meter = feeds.Meter(files.archive / "odds_api.json", now)
-    quotes, reports = collect(slate, season.ids(), meter)
-    hours = hours_away(slate.games, now)
-    found = market.read_market(
-        quotes, slate.hints, hours, market.load(files.settings)
+    slate: Slate,
+    season: Season,
+    espn: list[Price],
+    root: Path,
+    now: datetime,
+) -> tuple[dict, Prices, dict[Player, dict[str, float]]]:
+    """Run the whole scan.
+
+    Returns:
+        The site's data, the prices, and the improved projections.
+    """
+    archive, rules = root / "archive", load_rules(root / "rules.json")
+    bets, picks = catch_up(archive, season, rules)
+    prices = collect(
+        slate, season, espn, feeds.Meter(archive / "odds_api.json", now)
     )
-    when = paper.Moment(now, slate.dates, hours)
-    names = season.names()
+    numbers = market.book_numbers(prices.quotes)
+    middles = market.medians(numbers)
+    means = improve(slate, middles, rules)
+    hours, names = hours_away(slate.games, now), season.names()
     plain = {pid: name for pid, (name, _) in names.items()}
-    for side, timing in product(SIDES, (market.in_time, market.night_before)):
-        picks = market.best_picks(quotes, found, hours, side, timing)
-        log = paper.add_picks(log, picks, plain, when)
-    paper.save_scan(files.archive, found, when)
-    log.to_csv(files.log, index=False)
-    data = describe(quotes, found, slate, names)
-    data["feeds"] = [vars(r) for r in reports]
-    data["taken"] = now.isoformat(timespec="minutes")
-    data["record"] = {s: paper.summary(log, s) for s in SIDES}
-    data["recent"] = paper.recent(log, SIDES[0])
-    return data, quotes
+    when = paper.Moment(now, slate.dates, hours)
+    found = read_market(numbers, middles, means, rules)
+    best = market.best_picks(prices.quotes, found, hours, rules.books)
+    bets = paper.add_picks(bets, best, plain, when)
+    paper.save_scan(archive, found, when)
+    bets.to_csv(archive / "paper.csv", index=False)
+    rated = rate_offers(prices.offers, means, rules)
+    chosen = pickem.choose(rated, rules.shown)
+    pickem.keep_lines(archive, rated, slate.dates)
+    picks = pickem.write_down(picks, chosen, slate.dates, hours, plain)
+    picks.to_csv(archive / "pickem.csv", index=False)
+    books = describe(prices.quotes, found, slate, names, rules)
+    books |= {
+        "feeds": [vars(r) for r in prices.reports],
+        "taken": now.isoformat(timespec="minutes"),
+        "record": paper.summary(bets),
+        "recent": paper.recent(bets),
+    }
+    slips = pickem.pack(chosen, names, facts(chosen, season.box), now) | {
+        "games": slate.games,
+        "record": pickem.summary(picks),
+        "recent": pickem.recent(picks),
+        "lines": len(rated),
+    }
+    return {"market": books, "pickem": slips}, prices, means
 
 
 def describe(
     quotes: list[Quote],
-    found: dict[market.Key, market.Middle],
+    found: dict[Key, Middle],
     slate: Slate,
     names: dict[int, tuple[str, str]],
+    rules: Rules,
 ) -> dict:
-    """Pack prices and shared numbers tightly for the site."""
+    """Pack prices, chances and the books' numbers tightly for the site."""
     venues, order = list(VENUES), {k: i for i, k in enumerate(found)}
     low, high = market.ODDS_RANGE
+    keep = [
+        q
+        for q in quotes
+        if q.book in VENUES
+        and (q.game_id, q.pid, q.stat) in order
+        and len(found[q.game_id, q.pid, q.stat].books) > market.FEWEST_OTHERS
+        and any(o and low <= o <= high for o in (q.over, q.under))
+    ]
     prices = []
-    for q in quotes:
+    for q in keep:
         key = (q.game_id, q.pid, q.stat)
-        usable = any(o and low <= o <= high for o in (q.over, q.under))
-        if key in order and q.book in VENUES and usable:
-            prices.append(
-                [
-                    order[key],
-                    venues.index(q.book),
-                    q.line,
-                    round(q.over, 4) if q.over else None,
-                    round(q.under, 4) if q.under else None,
-                ]
-            )
-    players = {m.pid for m in found.values()}
+        chance = market.chance_at(found[key], q.line, rules.books)
+        row = [order[key], venues.index(q.book), q.line]
+        row += [round(o, 4) if o else None for o in (q.over, q.under)]
+        prices.append([*row, round(chance, 4)])
+    known = (VENUES | feeds.OFFSHORE).get
     return {
         "venues": [[k, VENUES[k], int(k in EXCHANGES)] for k in venues],
-        "reference": [(BOOKS | OFFSHORE)[k] for k in market.REFERENCE],
+        "reference": [known(k) for k in market.REFERENCE],
         "curves": market.CURVES,
         "rules": {
             "odds": market.ODDS_RANGE,
             "value": market.MIN_VALUE,
             "others": market.FEWEST_OTHERS,
             "game": market.PER_GAME,
-            "night": market.NIGHT_HOURS,
             "cutoff": [
                 market.CUTOFF_HOURS["book"],
                 market.CUTOFF_HOURS["exchange"],
             ],
         },
         "games": slate.games,
-        "players": {str(p): list(names.get(p, ("", ""))) for p in players},
+        "players": {
+            str(m.pid): list(names.get(m.pid, ("", "")))
+            for m in found.values()
+        },
         "rows": [
             [
                 m.game_id,
                 m.pid,
                 m.stat,
-                round(m.mean, 3),
+                round(m.mine, 2),
                 round(m.median, 2),
                 [market.REFERENCE.index(b) for b in m.books],
             ]
@@ -236,3 +422,10 @@ def describe(
         ],
         "prices": prices,
     }
+
+
+def rule_weights(rules: Rules) -> dict[str, float]:
+    """How much our number and the books' count, for the site."""
+    spots = {name: n for n, name in enumerate(rules.books.names)}
+    weights = np.round(rules.books.weights, 4)
+    return {name: float(weights[n]) for name, n in spots.items()}

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 
 import numpy as np
 import pandas as pd
@@ -17,10 +17,21 @@ from propfinder.features import (
 )
 from propfinder.model import MINUTES_KEY, StatModel, room
 from propfinder.odds import Price, clean_name
+from propfinder.pickem import KINDS
 
 RESULT_DAYS = 7
+RESULT_STATS = [*STATS, *(k for k in KINDS if k not in STATS)]
 OUT_STATUSES = {"out", "doubtful"}
 MIN_SPLIT_GAMES = 2
+
+
+@dataclass(frozen=True)
+class Season:
+    """Box scores for the board, the schedule, and every tracked stat."""
+
+    games: pd.DataFrame
+    schedule: pd.DataFrame
+    box: pd.DataFrame
 
 
 def replay(games: pd.DataFrame) -> SeasonState:
@@ -140,16 +151,19 @@ def _player(
 
 
 def build(
-    games: pd.DataFrame,
-    schedule: pd.DataFrame,
+    season: Season,
     date: str,
     prices: list[Price],
     injuries: list[dict],
     models: dict[str, StatModel],
     notes: dict,
-    learned: dict[int, dict[str, float]] | None = None,
+    learned: dict[int, dict[str, list[float]]],
 ) -> dict:
-    """Assemble everything the website needs for one date."""
+    """Assemble everything the website needs for one date.
+
+    `learned` holds each player's projection and spread for every stat.
+    """
+    games, schedule = season.games, season.schedule
     before = games[games.date < date]
     state = replay(before)
     today = slate(schedule, date)
@@ -172,10 +186,8 @@ def build(
             "status": status.get(clean_name(row["name"]), ""),
         }
         player = _player(state, pid, info, by_team[team], models, date)
-        if learned and pid in learned:
-            player["learned"] = {
-                s: round(v, 3) for s, v in learned[pid].items()
-            }
+        if pid in learned:
+            player["learned"] = learned[pid]
         players.append(player)
     known = {p["id"] for p in players}
     lines = [
@@ -187,12 +199,13 @@ def build(
         "date": date,
         **notes,
         "stats": list(STATS),
+        "resultStats": RESULT_STATS,
         "models": {k: asdict(v) for k, v in models.items()},
         "games": today,
         "players": players,
         "lines": lines,
         "skipped": len(prices) - len(lines),
-        "results": _results(games, schedule, date),
+        "results": _results(season.box, schedule, date),
     }
 
 
@@ -208,16 +221,16 @@ def expected_out(games: pd.DataFrame, injuries: list[dict]) -> set[int]:
 
 
 def _results(
-    games: pd.DataFrame, schedule: pd.DataFrame, date: str
+    box: pd.DataFrame, schedule: pd.DataFrame, date: str
 ) -> dict[str, dict]:
     """Recent final box scores, used to settle tracked bets."""
-    start = pd.Timestamp(date) - pd.Timedelta(days=RESULT_DAYS)
+    start = f"{pd.Timestamp(date) - pd.Timedelta(days=RESULT_DAYS):%Y-%m-%d}"
     done = set(schedule[schedule.status_type_completed].game_id.astype(int))
-    recent = games[(games.date >= start) & games.game_id.isin(done)]
+    recent = box[(box.date >= start) & box.game_id.isin(done)]
     out: dict[str, dict] = {}
     for row in recent.to_dict("records"):
         out.setdefault(str(row["game_id"]), {})[str(row["pid"])] = [
-            int(row[s]) for s in STATS
+            int(row[s]) for s in RESULT_STATS
         ]
     return out
 
