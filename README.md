@@ -78,9 +78,12 @@ The hit rate alone points to about $1.45 back per $1, so some of the $1.74
 was luck. Using only sportsbook numbers recorded hours before the lines gave
 the same hit rate. With no sportsbook numbers at all, as before the books post
 in the morning, the same rule made 2,993 picks and hit 57.3% (55.3% to
-59.2%). Two things could not be checked: whether Less was open on
-every line, and what each state pays. The test also could not see that day's
-injury news, which the live app uses.
+59.2%). The worst case is a page that has not updated since the night before,
+with no lines of any kind: 3,010 picks, 56.6% (54.8% to 58.4%).
+
+Two things could not be checked: whether Less was open on every line, and what
+each state pays. The test also could not see that day's injury news, which the
+live app uses.
 
 **Sportsbooks**
 

@@ -6,6 +6,7 @@ const SURE = {
 <li><b>Picks:</b> 2,499 of them hit 58.5% of the time (likely range 56.5% to 60.4%). A 6-pick Flex needs 54.2% to break even.</li>
 <li><b>Slips:</b> playing all 395 Flex slips this page would have built returned $1.74 per $1 (likely range $1.24 to $2.29). Some of that was luck. The hit rate alone points to about $1.45.</li>
 <li><b>It has cooled a little:</b> 60% through mid-November, 58% in late November and 56.5% in December. That may be chance, so expect less than the full-season number.</li>
+<li><b>Early mornings:</b> before sportsbooks post, the same rule hit 57.3%. With only the night before's projections it hit 56.6%.</li>
 <li><b>Most slips still lose.</b> About 1 in 5 makes money, and about 1 in 25 hits all six. Long losing streaks are normal.</li>
 <li><b>Not checked:</b> whether Less was open on every line, and whether your state pays the standard amounts. Look at both in the app before you enter.</li>
 <li><b>Limits:</b> PrizePicks often shrinks the entries of people who keep winning, sometimes to $5 a slip.</li></ul>

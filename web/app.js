@@ -8,7 +8,7 @@ const PRESETS={best:{sort:'gap',kind:'all',side:'all',chance:0,rate:0,gap:-10,lo
 const PAGE=30;
 const fresh=()=>({...PRESETS.best,preset:'best',text:'',game:'all',stats:[],weight:B?Math.round(E.ownShare(B.weights)*100):50,started:true});
 let B,byId,store;
-const S={f:fresh(),flips:{},prices:{},slip:[],bets:[],show:PAGE,tab:'slips',rows:[],stake:10,payout:'',mine:null,boost:0,bank:500,picks:[],setup:false,legs:null,kind:'flex',more:12,moved:{},offers:[],list:[],touched:false};
+const S={f:fresh(),flips:{},prices:{},slip:[],bets:[],show:PAGE,tab:'slips',rows:[],stake:10,payout:'',mine:null,boost:0,bank:500,picks:[],setup:false,legs:null,kind:'flex',more:12,moved:{},offers:[],list:[],touched:false,pays:{}};
 const BOOSTS=[0,10,20,25,30,33,40,50,100];
 const local={get(k,d){try{return JSON.parse(localStorage.getItem('pf-'+k))??d}catch{return d}},set(k,v){try{localStorage.setItem('pf-'+k,JSON.stringify(v))}catch{}}};
 const pct=x=>Math.round(x*100)+'%',pts=x=>{const v=(x*100).toFixed(1).replace(/^-0\.0$/,'0.0');return(+v>0?'+':'')+v},odd=a=>(a>0?'+':'')+a,money=x=>(x<0?'-$':'$')+Math.abs(x).toFixed(2);
@@ -131,7 +131,7 @@ function drawBets(){
 }
 function trackSlip(){
   const legs=slipLegs(),r=slipRating(),stake=Math.max(1,+$('slipstake').value||r.stake||1);
-  const b={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),at:Date.now(),date:B.date,stake,kind:S.kind,pays:{power:P().power,flex:P().flex},chance:+r.all.toFixed(4),status:'open',legs:legs.map(x=>({pid:x.pid,name:x.name,game:x.game,stat:x.stat,line:x.line,side:x.side==='more'?'over':'under'}))};
+  const b={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),at:Date.now(),date:B.date,stake,kind:S.kind,pays:paysNow(legs.length),chance:+r.all.toFixed(4),status:'open',legs:legs.map(x=>({pid:x.pid,name:x.name,game:x.game,stat:x.stat,line:x.line,side:x.side==='more'?'over':'under'}))};
   store.save(b).then(()=>{toast('Slip added to My bets');fill();drawSlips()}).catch(()=>toast('Could not save that slip. Try again.'));
 }
 function track(legs,price,chance){
@@ -157,7 +157,13 @@ const P=()=>B.pickem,legId=x=>x.pid+'|'+x.stat;
 const atLine=x=>{const to=S.moved[legId(x)];return to==null||to===x.line?{...x,keep:true}:{...x,line:to,...E.rateLine(P(),x,to)}};
 const picksNow=()=>S.list.map(atLine);
 const slipLegs=()=>{const all=picksNow();return(S.legs||[]).map(id=>all.find(x=>legId(x)===id)).filter(Boolean)};
-const table=(size,kind=S.kind)=>E.payTable(P(),kind,size);
+/* Payouts can differ by state, so a person can type in their own. */
+const table=(size,kind=S.kind)=>S.pays[kind+size]||E.payTable(P(),kind,size);
+function paysNow(size){
+  const pays={power:{...P().power},flex:{...P().flex}},own=S.pays[S.kind+size];
+  if(own&&S.kind==='power')pays.power[size]=own[size];else if(own)pays.flex[size]=own;
+  return pays;
+}
 const slipRating=()=>{const c=slipLegs().map(x=>x.chance);return E.rateSlip(c,table(c.length)||{},S.bank)};
 /* The chance each pick needs for a slip to break even over time. */
 function needed(size,kind){
@@ -177,9 +183,9 @@ function slipCard(){
   const head=`<div class="top"><h3>Your slip${n?`, ${n} ${n===1?'pick':'picks'}`:''}</h3><div class="row" style="flex-wrap:nowrap"><button data-kind="flex" aria-pressed="${S.kind==='flex'}">Flex</button><button data-kind="power" aria-pressed="${S.kind==='power'}">Power</button></div></div>`;
   const rows=legs.map(x=>`<div class="leg"><div><b>${esc(x.name)}</b><br>${x.side==='more'?'More':'Less'} than <input class="inline" data-line="${legId(x)}" type="number" step="0.5" min="0" inputmode="decimal" aria-label="Line for ${esc(x.name)}" value="${x.line}"> ${NAMES[x.stat]} ${x.keep?`<small>${pct(x.chance)}</small>`:`<span class="warn">Only ${pct(x.chance)}. Swap this one out.</span>`}</div><button data-leg="${legId(x)}">Remove</button></div>`).join('');
   if(!t)return `<div class="card" id="slip">${head}${rows}<p class="s">${n>6?'PrizePicks stops at 6 picks.':`Pick ${S.kind==='flex'?'3':'2'} to 6 players from the list below.`}</p><button data-fill>Fill with the best ${P().size}</button></div>`;
-  const pays=Object.entries(t).sort((a,b)=>b[0]-a[0]).map(([k,v])=>`${k} of ${n} pays ${v}x`).join(', ');
+  const pays=Object.entries(t).sort((a,b)=>b[0]-a[0]).map(([k,v])=>`<label class="tick">${k} of ${n} pays <input class="inline" data-pay="${k}" type="number" step="0.05" min="0" inputmode="decimal" value="${v}"> x</label>`).join('');
   return `<div class="card" id="slip">${head}<div>${rows}</div><p class="s">Different line in your app? Tap the number and change it.</p><div class="stats"><div><div class="big ${r.back>1?'up':''}">$${r.back.toFixed(2)}</div><small>average back per $1</small></div><div><div class="big">${pct(r.profit)}</div><small>chance to profit</small></div><div><div class="big">${(r.all*100).toFixed(1)}%</div><small>all ${n} hit</small></div></div>
-<p class="s">${pays}. ${games<n?'Some picks share a game, and PrizePicks may pay less for that. ':''}Check that your app shows the same payouts.</p>
+<div class="row pays">${pays}</div><p class="s">${games<n?'Some picks share a game, and PrizePicks may pay less for that. ':''}If your app shows other payouts, type them in.</p>
 <div class="grid"><label>Entry in dollars<input id="slipstake" type="number" min="1" step="1" inputmode="decimal" value="${r.stake||1}"></label></div><div class="row"><button data-fill>Best ${P().size}</button><button class="main" data-trackslip>Track this slip</button></div></div>`;
 }
 function tiny(x){
@@ -319,7 +325,9 @@ $('filters').addEventListener('input',e=>{
   if(!['text','game','weight','started'].includes(k))S.f.preset='';
   if(k==='weight')rescore();S.show=PAGE;labels();save();drawBoard();
 });
-$('slips').addEventListener('change',e=>{const id=e.target.dataset.line,v=+e.target.value;if(!id)return;if(!(v>=0)||e.target.value==='')return drawSlips();S.moved[id]=Math.round(v*2)/2;local.set('moved-'+B.date,S.moved);drawSlips()});
+$('slips').addEventListener('change',e=>{const{line:id,pay}=e.target.dataset,v=+e.target.value;
+  if(pay){const n=slipLegs().length;if(v>=0&&e.target.value!==''){S.pays[S.kind+n]={...table(n),[pay]:v};local.set('pays',S.pays)}return drawSlips()}
+  if(!id)return;if(!(v>=0)||e.target.value==='')return drawSlips();S.moved[id]=Math.round(v*2)/2;local.set('moved-'+B.date,S.moved);drawSlips()});
 $('best').addEventListener('toggle',e=>{if(e.target.id==='setup')S.setup=e.target.open},true);
 $('best').addEventListener('change',e=>{if(e.target.id==='boost')S.boost=+e.target.value;else if(e.target.id==='bank'){S.bank=Math.max(10,+e.target.value||10);local.set('bank',S.bank)}else return;drawBest()});
 $('parlay').addEventListener('change',e=>{if(e.target.id==='stake')S.stake=Math.max(0,+e.target.value||0);if(e.target.id==='payout')S.payout=e.target.value;drawParlay()});
@@ -332,7 +340,7 @@ async function load(tries){
 }
 load(5).then(j=>{
   B=j;byId=new Map(B.players.map(p=>[p.id,p]));
-  const old=local.get('filters2',null);S.f=fresh();if(old)S.f={...S.f,...old,text:'',game:'all',weight:S.f.weight};S.flips=local.get('flips-'+B.date,{});S.moved=local.get('moved-'+B.date,{});S.bets=local.get('bets',[]);S.bank=local.get('bank',500);
+  const old=local.get('filters2',null);S.f=fresh();if(old)S.f={...S.f,...old,text:'',game:'all',weight:S.f.weight};S.flips=local.get('flips-'+B.date,{});S.moved=local.get('moved-'+B.date,{});S.pays=local.get('pays',{});S.bets=local.get('bets',[]);S.bank=local.get('bank',500);
   if(M()){const all=M().venues.map(v=>v[0]);S.mine=local.get('mine',all).filter(v=>all.includes(v))}
   setOffers(E.readOffers(P()));header();$('pricenote').textContent=B.oddsNote;
   $('trustnote').textContent=`Our model counts for ${Math.round(E.ownShare(B.weights)*100)}% and the books for the rest. That split is learned from results and updates every day.`;$('f-game').innerHTML='<option value="all">All games</option>'+B.games.map(g=>`<option value="${g.id}">${esc(g.away)} at ${esc(g.home)}, ${clock(g)}</option>`).join('');
