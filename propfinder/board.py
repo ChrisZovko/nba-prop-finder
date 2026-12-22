@@ -220,6 +220,15 @@ def expected_out(games: pd.DataFrame, injuries: list[dict]) -> set[int]:
     }
 
 
+def absent(games: pd.DataFrame, out: set[int], teams: set[str]) -> list[dict]:
+    """Who the projections leave out, so the page can spot late changes."""
+    usual = games.groupby("pid").agg(
+        name=("name", "last"), team=("team", "last"), minutes=("min", "mean")
+    )
+    missing = usual[usual.index.isin(out) & usual.team.isin(teams)]
+    return missing.round({"minutes": 1}).to_dict("records")
+
+
 def _results(
     box: pd.DataFrame, schedule: pd.DataFrame, date: str
 ) -> dict[str, dict]:

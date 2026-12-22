@@ -8,7 +8,7 @@ const PRESETS={best:{sort:'gap',kind:'all',side:'all',chance:0,rate:0,gap:-10,lo
 const PAGE=30;
 const fresh=()=>({...PRESETS.best,preset:'best',text:'',game:'all',stats:[],weight:B?Math.round(E.ownShare(B.weights)*100):50,started:true});
 let B,byId,store;
-const S={f:fresh(),flips:{},prices:{},slip:[],bets:[],show:PAGE,tab:'slips',rows:[],stake:10,payout:'',mine:null,boost:0,bank:500,picks:[],setup:false,legs:null,kind:'flex',more:12,moved:{},offers:[],list:[],touched:false,pays:{}};
+const S={f:fresh(),flips:{},prices:{},slip:[],bets:[],show:PAGE,tab:'slips',rows:[],stake:10,payout:'',mine:null,boost:0,bank:500,picks:[],setup:false,legs:null,kind:'flex',more:12,moved:{},offers:[],list:[],touched:false,pays:{},news:[],checkedAt:0};
 const BOOSTS=[0,10,20,25,30,33,40,50,100];
 const local={get(k,d){try{return JSON.parse(localStorage.getItem('pf-'+k))??d}catch{return d}},set(k,v){try{localStorage.setItem('pf-'+k,JSON.stringify(v))}catch{}}};
 const pct=x=>Math.round(x*100)+'%',pts=x=>{const v=(x*100).toFixed(1).replace(/^-0\.0$/,'0.0');return(+v>0?'+':'')+v},odd=a=>(a>0?'+':'')+a,money=x=>(x<0?'-$':'$')+Math.abs(x).toFixed(2);
@@ -152,10 +152,17 @@ async function freshLines(){
     setOffers(E.newestLines(S.offers,found));header();if(S.tab==='slips')drawSlips();
   }catch(e){console.warn('No newer lines',e)}
 }
+/* Compare the injury list right now with the one our numbers used. */
+async function freshNews(){
+  try{const r=await fetch(P().news,{cache:'no-cache'});if(!r.ok)return;
+    S.news=E.lateNews(P(),await r.json());S.checkedAt=Date.now();if(S.news.length&&!S.touched)S.legs=null;if(S.tab==='slips')drawSlips();
+  }catch(e){console.warn('No injury news',e)}
+}
+const newsNote=()=>S.news.length?`<p class="note"><b>News since our last update:</b> ${S.news.map(n=>`${esc(n.name)} (${esc(n.team)}) is ${n.out?'out':'back'}`).join(', ')}. ${S.news.length>1?'Those teams\' picks stay':'That team\'s picks stay'} hidden until our numbers catch up.</p>`:'';
 const P=()=>B.pickem,legId=x=>x.pid+'|'+x.stat;
 /* Every pick at the line in the person's app, when they have typed one in. */
 const atLine=x=>{const to=S.moved[legId(x)];return to==null||to===x.line?{...x,keep:true}:{...x,line:to,...E.rateLine(P(),x,to)}};
-const picksNow=()=>S.list.map(atLine);
+const picksNow=()=>S.list.filter(x=>!S.news.some(n=>n.team===x.team)).map(atLine);
 const slipLegs=()=>{const all=picksNow();return(S.legs||[]).map(id=>all.find(x=>legId(x)===id)).filter(Boolean)};
 /* Payouts can differ by state, so a person can type in their own. */
 const table=(size,kind=S.kind)=>S.pays[kind+size]||E.payTable(P(),kind,size);
@@ -207,8 +214,8 @@ function slipRecord(){
 function drawSlips(){
   const list=openPicks();if(!S.legs)fill();
   const seen=newest(list),checked=new Set(P().checked.map(c=>c.join('|'))),early=list.length&&!list.some(x=>checked.has(x.game+'|'+x.pid));
-  $('slips').innerHTML=`<h2>PrizePicks</h2><p>PrizePicks pays the same however far off its line is. These are the lines furthest from our numbers.</p>${addToHome()}${stuck()}
-${list.length?`${slipCard()}<h3>${list.length} picks</h3><p class="s">Lines seen ${etTime(seen)}, our numbers ${etTime(P().taken)}. ${Date.now()-seen>216e5?'The lines are hours old, so many may have moved. ':''}${early?'No sportsbook has posted player lines yet. Picks get a little better once they do. ':''}Before you enter, check that the line is the same and that Less or More is offered.</p><div id="pickcards" class="grid" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))">${list.slice(0,S.more).map(pickCard).join('')}</div>${list.length>S.more?'<button data-morepicks>Show more</button>':''}`:'<p class="note">No picks to enter right now. New ones show up between 7 and 9 on the morning of a game day.</p>'+underWay()}
+  $('slips').innerHTML=`<h2>PrizePicks</h2><p>PrizePicks pays the same however far off its line is. These are the lines furthest from our numbers.</p>${addToHome()}${stuck()}${newsNote()}
+${list.length?`${slipCard()}<h3>${list.length} picks</h3><p class="s">Lines seen ${etTime(seen)}, our numbers ${etTime(P().taken)}${S.checkedAt?`, injuries checked ${etTime(S.checkedAt)}`:''}. ${Date.now()-seen>216e5?'The lines are hours old, so many may have moved. ':''}${early?'No sportsbook has posted player lines yet. Picks get a little better once they do. ':''}Before you enter, check that the line is the same and that Less or More is offered.</p><div id="pickcards" class="grid" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))">${list.slice(0,S.more).map(pickCard).join('')}</div>${list.length>S.more?'<button data-morepicks>Show more</button>':''}`:'<p class="note">No picks to enter right now. New ones show up between 7 and 9 on the morning of a game day.</p>'+underWay()}
 <h3 style="margin-top:10px">Paper record</h3>${slipRecord()}${SURE.slips}`;
 }
 /* The update runs every half hour from 7 AM to 1 AM. Say so when it has not. */
@@ -345,8 +352,11 @@ load(5).then(j=>{
   setOffers(E.readOffers(P()));header();$('pricenote').textContent=B.oddsNote;
   $('trustnote').textContent=`Our model counts for ${Math.round(E.ownShare(B.weights)*100)}% and the books for the rest. That split is learned from results and updates every day.`;$('f-game').innerHTML='<option value="all">All games</option>'+B.games.map(g=>`<option value="${g.id}">${esc(g.away)} at ${esc(g.home)}, ${clock(g)}</option>`).join('');
   $('f-stats').innerHTML=B.stats.filter(s=>B.lines.some(l=>l[1]===s)).map(s=>`<button data-stat="${s}" style="flex:none">${NAMES[s]}</button>`).join('');
-  rescore();syncFilters();drawParlay();const openTab=location.hash.slice(1);go(['slips','best','games','board','bets'].includes(openTab)?openTab:'slips');connect();freshLines();
+  rescore();syncFilters();drawParlay();const openTab=location.hash.slice(1);go(['slips','best','games','board','bets'].includes(openTab)?openTab:'slips');connect();freshLines();freshNews();
   if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 }).catch(e=>{$('lead').textContent='The board did not load. Refresh to try again.';console.error(e)});
+/* An app left open overnight still shows yesterday, so start it afresh. */
+const opened=Date.now(),REOPEN=18e5;
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-opened>REOPEN)location.reload()});
 addEventListener('claude:export',e=>e.detail.setRows('#cards',visible().map(r=>({Player:r.p.name,Bet:pick(r),Price:odd(r.price),Chance:pct(r.chance),Needs:pct(r.need),Gap:pts(r.gap),Season:`${r.hits} of ${r.n}`}))));
 })();

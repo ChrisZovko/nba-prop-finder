@@ -29,12 +29,17 @@ evenly over the month.
 
 ## If it stops updating
 
-The board rebuilds every half hour from 7 AM to 1 AM Eastern. The page says so
-if that has not happened for ten hours. To restart it, open the Actions tab,
-choose "Refresh board" and press "Run workflow".
+The board is set to rebuild every half hour from 7 AM to 1 AM Eastern, but
+GitHub often starts these late or skips them. The page says so if nothing has
+run for ten hours. To run it yourself, open the Actions tab, choose "Refresh
+board" and press "Run workflow".
 
-Even without an update the page looks up the morning's PrizePicks lines
-itself, and rates them with the last projections it has.
+The page also looks after itself between updates. When you open it, it:
+
+- reads the morning's PrizePicks lines and rates them with the last
+  projections it has
+- checks the injury list, and hides a team's picks if a regular has dropped
+  out or come back since those projections were made
 
 ## How it works
 

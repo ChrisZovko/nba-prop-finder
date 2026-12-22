@@ -243,6 +243,38 @@ def test_the_page_reads_the_daily_copy_the_same_way() -> None:
     assert {g["seen"] for g in got} == {w.seen for w in want}
 
 
+def test_late_injury_news_is_spotted() -> None:
+    """Regulars who drop out or come back are flagged, and nobody else."""
+    person = {"team": "OKC", "minutes": 30.0}
+    page = {
+        "players": [
+            person | {"name": "Luka Dončić"},
+            person | {"name": "Bench Guy", "minutes": 6.0},
+            person | {"name": "Healthy Star"},
+        ],
+        "absent": [
+            person | {"name": "Back Again Jr."},
+            person | {"name": "Still Out"},
+        ],
+    }
+    listed = (
+        ("Luka Doncic", "Out"),
+        ("Bench Guy", "Out"),
+        ("Healthy Star", "Day-To-Day"),
+        ("Back Again", "Day-To-Day"),
+        ("Still Out", "Doubtful"),
+    )
+    rows = [{"athlete": {"displayName": n}, "status": s} for n, s in listed]
+    news = {"injuries": [{"injuries": rows}]}
+    body = "return [E.lateNews(d.p,d.n),E.lateNews(d.p,{injuries:[]})]"
+    found, unknown = run_js(body, {"p": page, "n": news})
+    assert [(n["name"], n["out"]) for n in found] == [
+        ("Luka Dončić", True),
+        ("Back Again Jr.", False),
+    ]
+    assert not unknown
+
+
 def test_slips_settle_with_ties_and_absences() -> None:
     """A sit-out drops the slip a size, and Flex pays for near misses."""
     legs = [

@@ -7,7 +7,7 @@
     PTS: [0], REB: [1], AST: [2], FG3M: [3], STL: [4], BLK: [5], TOV: [6],
     PRA: [0, 1, 2], PR: [0, 1], PA: [0, 2], RA: [1, 2], STOCKS: [4, 5],
   };
-  const MIN_EXPECTED = 0.05, ONE_SIDED_MARGIN = 0.03, KEY_MINUTES = 20;
+  const MIN_EXPECTED = 0.05, ONE_SIDED_MARGIN = 0.03, KEY_MINUTES = 20, REGULAR_MINUTES = 15;
   const HOUR = 36e5, SAME_GAME_HOURS = 6;
 
   const implied = a => (a > 0 ? 100 / (a + 100) : -a / (-a + 100));
@@ -286,6 +286,18 @@
     return out;
   }
 
+  /* Regulars whose status changed after the projections were made. */
+  function lateNews(rules, payload) {
+    const rows = (payload.injuries || []).flatMap(team => team.injuries || []);
+    const out = new Set(rows.filter(listedOut).map(row => cleanName(row.athlete.displayName)));
+    if (!out.size) return [];
+    const changed = (list, now) => list
+      .filter(p => p.minutes >= REGULAR_MINUTES && out.has(cleanName(p.name)) === now)
+      .map(p => ({ name: p.name, team: p.team, out: now }));
+    const news = [...changed(rules.players, true), ...changed(rules.absent, false)];
+    return [...new Map(news.map(n => [n.name, n])).values()];
+  }
+
   /* Keep the latest line for each player and stat. */
   function newestLines(...groups) {
     const best = new Map();
@@ -365,7 +377,7 @@
   const api = {
     priceMarket, bestPicks, boostPicks, stakeFor, boosted, listedOut, projectSimple, implied, decimal, american,
     tail, solveMean, weigh, ownShare, project, projectMinutes, score, splits, settle, value,
-    rateLine, cleanName, readOffers, readMirror, newestLines, choosePicks, hitCounts, payTable, rateSlip, fillSlip, settleSlip,
+    rateLine, cleanName, readOffers, readMirror, lateNews, newestLines, choosePicks, hitCounts, payTable, rateSlip, fillSlip, settleSlip,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Engine = api;
 })(typeof self !== 'undefined' ? self : this);

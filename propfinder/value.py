@@ -303,6 +303,7 @@ def pool(
                 "pid": pid,
                 "name": name,
                 "team": team,
+                "minutes": round(mine["MIN"], 1),
                 "curves": [[round(m, 3), round(s, 4)] for m, s in curves],
                 "average": rows.mean(axis=0).round(1).tolist(),
                 "recent": rows[-CHART_GAMES:].astype(int).tolist(),

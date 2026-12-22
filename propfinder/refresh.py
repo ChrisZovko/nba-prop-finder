@@ -269,6 +269,10 @@ def main() -> None:
         make_slate(season.schedule, days, means), record, espn, ROOT, now
     )
     data = build_board(season, date, now, injuries, scanned, espn)
+    slips = data["pickem"]
+    teams = {g[side] for g in slips["games"] for side in ("home", "away")}
+    slips["absent"] = board.absent(season.games, out, teams)
+    slips["news"] = INJURIES
     called = [g for day in wanted for g in board.slate(season.schedule, day)]
     data["outlook"] = outlook.pack(called, calls, scanned[2], record.names())
     board.save(data, str(ROOT / "web" / "data.json"))
