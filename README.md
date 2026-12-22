@@ -63,55 +63,57 @@ itself, and rates them with the last projections it has.
 
 ## Does it work
 
-Every test below judged each day using only what was known before it. Ranges
-are 95%, resampling whole games or days.
+Every test judged each day using only what was known before it. Ranges are
+95%, resampling whole games or days. The rows marked "this app" ran the code
+in this repository, morning by morning, with rules that started from scratch.
 
 **PrizePicks, October 28 to December 20, 2026** (lines from about 7 AM)
 
 | What | Count | Result | Likely range |
 |---|---|---|---|
-| Picks the page would have shown | 2,499 | 58.5% hit | 56.5% to 60.4% |
+| Picks, this app | 1,956 | 57.9% hit | 55.7% to 60.3% |
+| - before any sportsbook has posted | 1,901 | 56.4% hit | 54.2% to 58.7% |
 | Needed for a 6-pick Flex | | 54.2% | |
-| Every 6-pick Flex slip, in order | 395 | $1.74 back per $1 | $1.24 to $2.29 |
+| Every 6-pick Flex slip, this app | 347 | $1.29 back per $1 | $0.95 to $1.66 |
 
-The hit rate alone points to about $1.45 back per $1, so some of the $1.74
-was luck. Using only sportsbook numbers recorded hours before the lines gave
-the same hit rate. With no sportsbook numbers at all, as before the books post
-in the morning, the same rule made 2,993 picks and hit 57.3% (55.3% to
-59.2%). The worst case is a page that has not updated since the night before,
-with no lines of any kind: 3,010 picks, 56.6% (54.8% to 58.4%).
+The hit rate alone points to about $1.39 back per $1. Slips swing a lot: an
+earlier run with nearly the same hit rate, on slightly different picks,
+returned $1.74.
 
-Two things could not be checked: whether Less was open on every line, and what
-each state pays. The test also could not see that day's injury news, which the
-live app uses.
+What to keep in mind:
+
+- The sportsbook numbers in the first row are from 8:45 AM, later than the
+  lines. The second row uses none, so the truth is likely between the two.
+- The rule's settings were chosen while looking at these same months.
+- Nobody recorded whether Less was open on every line, or what each state pays.
+- The test did not know that day's injury news. The live app does.
 
 **Sportsbooks**
 
 | What | Bets | Return per $1 | Likely range |
 |---|---|---|---|
-| 8:45 AM prices, the live rule | 824 | +7.1% | +0.8% to +13.5% |
-| 8:45 AM, everything worth 2% or more | 3,064 | +5.3% | +1.6% to +8.9% |
-| - FanDuel and DraftKings only | 1,751 | +6.0% | +1.3% to +10.9% |
-| Prices from the night before | 497 | +9.0% | +0.6% to +17.3% |
-| Prices within 5 hours of tip-off | 1,446 | about 0% | -5% to +5% |
-| 2023-24 to 2025-26, average prices | 4,384 | +0.5% | -2.9% to +4.4% |
-| - shopping for prices 2.5 points better | 8,507 | +2.8% | +0.2% to +5.3% |
-| - also knowing who was dressed | 10,398 | +4.6% | +2.2% to +6.9% |
+| 8:45 AM prices, the live rule, this app | 764 | +6.3% | -0.4% to +13.0% |
+| 8:45 AM, everything worth 2% or more | 3,158 | +4.1% | +0.5% to +7.6% |
+| - FanDuel and DraftKings only | 1,826 | +6.3% | +1.8% to +11.0% |
+| Prices from the night before | 487 | +7.9% | -0.7% to +16.1% |
+| Prices within 5 hours of tip-off | 1,386 | -1.2% | about -7% to +4% |
+| 2023-24 to 2025-26, average prices | 3,892 | -1.2% | -4.7% to +3.1% |
+| - shopping for prices 2.5 points better | 7,814 | +2.3% | -0.4% to +4.9% |
+| - also knowing who was dressed | 9,827 | +4.5% | +2.0% to +7.0% |
 | A typical sportsbook prop | | -6.6% | |
 
 The older seasons are a harder test: prices from about two hours before
 tip-off, against projections made without that day's news. The live app sits
-between the last two lines, because it knows the injury list but not every
-late scratch.
+between the last two of those lines, because it knows the injury list but not
+every late scratch.
 
-**How good are the projections?** Averaged with the books' own numbers they
-came out ahead of the books alone on all five main stats this season. On
-their own they are level with the books on threes and up to 1.4% worse on
-the other four.
+**How good are the projections?** On the five main stats they miss by 0.2% to
+1.9% more than the books' own morning numbers. Averaged with the books they are
+level or slightly better. The edge comes from weighing the two, and from lines
+that are off, not from knowing more than the books.
 
-The PrizePicks hit rate was 60% through mid-November, 58% in late November
-and 56.5% in December. That may be chance, but plan on less than the average.
-The sportsbook rule returned about 7% in each of those three stretches.
+By period the PrizePicks picks hit 60%, 56% and 57% (through mid-November, late
+November, December). The sportsbook rule returned 3.6%, 9.5% and 5.6%.
 
 **How good are the game calls?** On 7,758 games from the 2021 to 2026 seasons,
 each called with earlier seasons only:
