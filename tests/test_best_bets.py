@@ -124,6 +124,46 @@ def test_a_failed_feed_never_shows_the_key(
     assert "secret-key" not in str(report)
 
 
+def test_a_strange_reply_does_not_stop_the_update(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One broken game is reported, and the rest still count."""
+    monkeypatch.setenv("PROPLINE_KEY", "secret-key")
+    games = [{"id": i, "tip": "2026-12-22T19:00:00-05:00"} for i in (1, 2)]
+    pair = [
+        outcome("Over", 24.5, -110),
+        outcome("Under", 24.5, 0),
+        outcome("Under", 24.5, -105),
+    ]
+    events = [
+        {
+            "id": i,
+            "home_team": f"Team {name}",
+            "commence_time": "2026-12-23T00:00:00Z",
+        }
+        for i, name in ((1, "One"), (2, "Two"))
+    ]
+
+    def reply(url: str, headers: dict) -> tuple:
+        assert headers == {"X-API-Key": "secret-key"}
+        assert "secret-key" not in url
+        if url.endswith("/events"):
+            return events, {}
+        if "/events/1/" in url:
+            return {"bookmakers": [None]}, {}
+        return {"bookmakers": [block("fanduel", pair)]}, {
+            "X-Daily-Remaining": "998"
+        }
+
+    monkeypatch.setattr(feeds, "get_json", reply)
+    homes = {1: "Team One", 2: "Team Two"}
+    quotes, report = feeds.fetch_propline(games, homes, IDS)
+    assert [(q.game_id, q.book) for q in quotes] == [(2, "fanduel")]
+    assert quotes[0].under == pytest.approx(1.952, abs=1e-3)
+    assert (report.games, report.left) == (1, "998")
+    assert report.error == "AttributeError"
+
+
 def test_a_book_out_of_step_is_flagged() -> None:
     """Hanging a higher line at the same price makes its under a pick."""
     stale = {"betrivers": (22.5, 1.909, 1.909)}

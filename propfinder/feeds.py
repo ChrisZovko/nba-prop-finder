@@ -50,6 +50,9 @@ WINNINGS_CUT = {"prophetx": 0.02}
 SAME_GAME = pd.Timedelta(hours=6)
 CREDITS_PER_GAME = len(MARKETS)
 SPARE_CREDITS = 10
+SMALLEST_PRICE = 100
+FEED_TROUBLE = (urllib.error.URLError, TimeoutError, ValueError)
+ODD_SHAPE = (KeyError, TypeError, AttributeError)
 LOG = logging.getLogger("propfinder")
 
 
@@ -122,10 +125,15 @@ def _read_market(
         pid = ids.get(clean_name(outcome.get("description") or ""))
         side = SIDES.get(str(outcome.get("name", "")).lower())
         line = _line(outcome, market.get("line_type"))
-        if None in (pid, side, line, outcome.get("price")):
+        if None in (pid, side, line) or not _real(outcome.get("price")):
             continue
         seen = sides.setdefault((pid, stat, line), {})
         seen[side] = max(seen.get(side, 0.0), after_fee(book, outcome))
+
+
+def _real(price: object) -> bool:
+    """American prices are never closer to zero than 100."""
+    return price is not None and abs(float(str(price))) >= SMALLEST_PRICE
 
 
 def _line(outcome: dict, market_type: str | None) -> float | None:
@@ -213,10 +221,10 @@ def _collect(
         url = f"{base}/events/{event_id}/odds?{text}"
         try:
             event, headers = get_json(url, secret)
-        except (urllib.error.URLError, TimeoutError, ValueError) as error:
+            found = parse_event(event, game_id, ids)
+        except (*FEED_TROUBLE, *ODD_SHAPE) as error:
             report.error = _plain(error)
             continue
-        found = parse_event(event, game_id, ids)
         quotes += found
         report.games += bool(found)
         report.left = _left(headers) or report.left
@@ -247,10 +255,10 @@ def fetch_propline(
     secret = {"X-API-Key": os.environ["PROPLINE_KEY"].strip()}
     try:
         events, _ = get_json(f"{PROPLINE}/events", secret)
-    except (urllib.error.URLError, TimeoutError, ValueError) as error:
+        pairs = match_events(events, games, homes)
+    except (*FEED_TROUBLE, *ODD_SHAPE) as error:
         return [], Report("PropLine", error=_plain(error))
     query = {"markets": ",".join(MARKETS), "includeFees": "true"}
-    pairs = match_events(events, games, homes)
     return _collect("PropLine", PROPLINE, query, secret, pairs, ids)
 
 
@@ -266,7 +274,8 @@ def fetch_odds_api(
         events, headers = get_json(
             f"{ODDS_API}/events?{urllib.parse.urlencode(key)}"
         )
-    except (urllib.error.URLError, TimeoutError, ValueError) as error:
+        matched = match_events(events, games, homes)
+    except (*FEED_TROUBLE, *ODD_SHAPE) as error:
         return [], Report("The Odds API", error=_plain(error))
     query = key | {
         "markets": ",".join(MARKETS),
@@ -275,7 +284,7 @@ def fetch_odds_api(
     }
     left = float(_left(headers) or 0)
     allowed = daily_games(left, meter.now, meter.used)
-    pairs = match_events(events, games, homes)[:allowed]
+    pairs = matched[:allowed]
     if pairs:
         meter.add(len(pairs))
     return _collect("The Odds API", ODDS_API, query, {}, pairs, ids)
