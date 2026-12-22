@@ -20,7 +20,7 @@ input[type=checkbox]{width:22px;min-height:22px;accent-color:var(--paint)}
 :focus-visible{outline:3px solid var(--good);outline-offset:2px}
 .wrap{max-width:1180px;margin:auto;padding-inline:16px}
 .scroll{overflow-x:auto;display:flex;gap:8px;scrollbar-width:none}.scroll>*{flex:none}
-small,.s{font-size:14px;color:var(--soft)}p{margin:0}
+small,.s{font-size:14px;color:var(--soft)}p{margin:0}a{color:var(--good)}
 [hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style></head><body>
@@ -225,7 +225,7 @@ function track(legs,price,chance){
   const b={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),at:Date.now(),date:B.date,stake:+S.stake||10,price,chance:+chance.toFixed(4),status:'open',legs:legs.map(r=>({pid:r.p.id,name:r.p.name,game:r.p.game,stat:r.stat,k:r.k,side:r.side}))};
   store.save(b).then(()=>toast('Added to My bets')).catch(()=>toast('Could not save that bet. Try again.'));
 }
-const M=()=>B.market;
+const M=()=>B?.market;
 const line=x=>`${x.side==='over'?'Over':'Under'} ${x.line} ${NAMES[x.stat]}`;
 const am=d=>odd(E.american(d));
 const shortDay=d=>new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'});
@@ -249,7 +249,7 @@ function record(){
 <details><summary>Latest graded picks</summary>${done.map(([d,n,st,l,b,o,a,w])=>`<div class="leg"><div><b>${esc(n)}</b> under ${l} ${NAMES[st]}<br><small>${shortDay(d)}, ${esc(b)} ${am(o)}, finished with ${a}</small></div><span class="gap ${w>0?'up':''}">${w>0?'Won':'Lost'}</span></div>`).join('')}</details>`;
 }
 function drawBest(){
-  if(!M()){$('best').innerHTML='<h2>Best bets</h2><p class="note">Not switched on yet. This page compares six or more sportsbooks at once, so it needs a free price key. The steps are in the project\'s README.</p>';return}
+  if(!M()){$('best').innerHTML='<h2>Best bets</h2><p class="note">Not switched on yet. This page compares six or more sportsbooks at once, so it needs a free price key. <a href="https://github.com/ChrisZovko/nba-prop-finder#switch-on-best-bets-free">Here are the steps.</a></p>';return}
   const list=S.picks=bestList(),names=M().feeds.map(f=>f.name+(f.error?` (${f.error})`:'')).join(', ');
   $('best').innerHTML=`<h2>${S.boost?`Best use of a ${S.boost}% boost`:'Best bets'}</h2><p>${S.boost?'A profit boost is worth the most on these lines. Check its limits first: lowest odds, largest stake, and which bets count.':'One book is out of step with the others on these. The rest of the market says the under is more likely than this price does.'}</p>
 <details id="setup" ${S.setup?'open':''}><summary>${S.mine.length} of ${M().venues.length} apps, ${S.boost?S.boost+'% boost':'no boost'}, $${S.bank} set aside</summary><fieldset><legend>Apps you use</legend><div class="chips">${M().venues.map(v=>`<button data-venue="${v[0]}" aria-pressed="${S.mine.includes(v[0])}">${esc(v[1])}</button>`).join('')}</div></fieldset>
@@ -268,7 +268,7 @@ function drawBest(){
 <p>Sportsbooks often cut the limits of people who win this way. Novig and ProphetX match bettors with each other instead of betting against you. Never bet money you need.</p></details>`;
 }
 const draw=()=>({best:drawBest,board:drawBoard,parlay:drawParlay,lineups:drawLineups,bets:drawBets})[S.tab]();
-function go(t){S.tab=t;for(const s of['best','board','parlay','lineups','bets'])$(s).hidden=s!==t;for(const b of $('tabs').children)b.setAttribute('aria-pressed',b.dataset.tab===t);draw();scrollTo(0,0)}
+function go(t){if(!B)return;S.tab=t;for(const s of['best','board','parlay','lineups','bets'])$(s).hidden=s!==t;for(const b of $('tabs').children)b.setAttribute('aria-pressed',b.dataset.tab===t);draw();scrollTo(0,0)}
 const localStore={note:'Private to you, and saved in this browser.',async save(b){S.bets=[b,...S.bets.filter(x=>x.id!==b.id)];local.set('bets',S.bets);if(S.tab==='bets')drawBets()},async remove(id){S.bets=S.bets.filter(x=>x.id!==id);local.set('bets',S.bets);drawBets()}};
 async function connect(){
   try{const c=self.claude;if(!c?.use)return;const[db,user]=await Promise.all([c.use('db'),c.use('user')]);if(!db||!user)return;const id=await user.id();if(!id)return;
@@ -314,7 +314,12 @@ $('best').addEventListener('change',e=>{if(e.target.id==='boost')S.boost=+e.targ
 $('parlay').addEventListener('change',e=>{if(e.target.id==='stake')S.stake=Math.max(0,+e.target.value||0);if(e.target.id==='payout')S.payout=e.target.value;drawParlay()});
 $('bets').addEventListener('change',e=>{const d=e.target.dataset,b=S.bets.find(x=>x.id===(d.result||d.stake));if(!b)return;store.save({...b,...(d.result?{status:e.target.value}:{stake:Math.max(0,+e.target.value||0)})}).catch(()=>toast('Could not save that change'))});
 store=localStore;
-fetch('data.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw Error(r.status);return r.json()}).then(j=>{
+/* The file can be missing for a moment while a new version goes live. */
+async function load(tries){
+  for(;;)try{const r=await fetch('data.json',{cache:'no-cache'});if(!r.ok)throw Error(r.status);return await r.json()}
+  catch(e){if(!--tries)throw e;await new Promise(done=>setTimeout(done,1500))}
+}
+load(5).then(j=>{
   B=j;byId=new Map(B.players.map(p=>[p.id,p]));
   const old=local.get('filters2',null);S.f=fresh();if(old)S.f={...S.f,...old,text:'',game:'all',weight:S.f.weight};S.flips=local.get('flips-'+B.date,{});S.bets=local.get('bets',[]);S.bank=local.get('bank',500);
   if(M()){const all=M().venues.map(v=>v[0]);S.mine=local.get('mine',all).filter(v=>all.includes(v))}
