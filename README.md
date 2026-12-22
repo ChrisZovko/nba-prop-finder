@@ -82,13 +82,16 @@ Tested on real prices, judging each day with only what was known before it:
 | Test | Picks | Return per $1 | Likely range |
 |---|---|---|---|
 | This season, Nov 8 to Dec 20, 2026 | 1,101 | +4.0% | -2.2% to +10.4% |
-| Same picks against the last prices | | +4.8% | +4.0% to +5.4% |
+| - Novig and ProphetX, about 6 hours out | 469 | +9.0% | -0.5% to +18.5% |
+| - Sportsbooks in the morning | 501 | +1.7% | -6.3% to +9.6% |
+| - Sportsbooks the night before | 131 | -5.3% | -21.1% to +9.9% |
+| All 1,101 against the last prices | | +4.8% | +4.0% to +5.4% |
 | 2023-24 to 2025-26, simple version | 503 | +11.4% | +2.3% to +20.4% |
 | A typical sportsbook prop | | -6.6% | |
 
 It is promising, not proven. The first range still includes losing. The older
 picks had already been filtered by another bettor's model. The return has
-fallen every season. What did not work: overs, late sportsbook prices, betting
+fallen every season. Exchange prices may only be good for small amounts. What did not work: overs, late sportsbook prices, betting
 on our own projection alone, chasing prices after the market moves, arbitrage,
 and Kalshi after its fee.
 
