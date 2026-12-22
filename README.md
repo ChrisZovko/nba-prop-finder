@@ -81,17 +81,20 @@ Tested on real prices, judging each day with only what was known before it:
 
 | Test | Picks | Return per $1 | Likely range |
 |---|---|---|---|
-| This season, Nov 8 to Dec 20, 2026 | 1,101 | +4.0% | -2.2% to +10.4% |
-| - Novig and ProphetX, about 6 hours out | 469 | +9.0% | -0.5% to +18.5% |
-| - Sportsbooks in the morning | 501 | +1.7% | -6.3% to +9.6% |
-| - Sportsbooks the night before | 131 | -5.3% | -21.1% to +9.9% |
-| All 1,101 against the last prices | | +4.8% | +4.0% to +5.4% |
+| This season, Nov 8 to Dec 20, 2026 | 1,247 | +2.8% | -3.3% to +8.7% |
+| - Novig and ProphetX, about 6 hours out | 479 | +6.7% | -2.9% to +16.0% |
+| - Sportsbooks in the morning | 616 | +2.8% | -5.0% to +10.2% |
+| - Sportsbooks the night before | 152 | -9.5% | -26.0% to +6.2% |
+| All 1,247 against the last prices | | +4.8% | +4.1% to +5.5% |
 | 2023-24 to 2025-26, simple version | 503 | +11.4% | +2.3% to +20.4% |
 | A typical sportsbook prop | | -6.6% | |
 
-It is promising, not proven. The first range still includes losing. The older
-picks had already been filtered by another bettor's model. The return has
-fallen every season. Exchange prices may only be good for small amounts.
+It is promising, not proven. The first range still includes losing, and picks
+since November 16 only broke even. That test took its over allowance from
+earlier seasons alone. The live rule also uses this season's results, which
+would have returned +4.0% on 1,101 picks. The older picks had already been
+filtered by another bettor's model. The return has fallen every season.
+Exchange prices may only be good for small amounts.
 
 What did not work: overs, late sportsbook prices, betting on our own
 projection alone, chasing prices after the market moves, arbitrage, and Kalshi
