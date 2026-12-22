@@ -186,7 +186,7 @@ function drawSlips(){
   const list=openPicks();if(!S.legs)fill();
   const seen=P().seen?new Date(P().seen).toLocaleString('en-US',{weekday:'long',hour:'numeric',minute:'2-digit',timeZone:'America/New_York'})+' ET':'';
   $('slips').innerHTML=`<h2>PrizePicks</h2><p>PrizePicks pays the same however far off its line is. These are the lines furthest from our numbers.</p>${addToHome()}
-${list.length?`${slipCard()}<h3>${list.length} picks</h3><p class="s">Lines seen ${seen}. Before you enter, check that the line is the same and that Less or More is offered.</p><div id="pickcards" class="grid" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))">${list.slice(0,S.more).map(pickCard).join('')}</div>${list.length>S.more?'<button data-morepicks>Show more</button>':''}`:'<p class="note">No picks to enter right now. New ones show up between 7 and 9 on the morning of a game day.</p>'+underWay()}
+${list.length?`${slipCard()}<h3>${list.length} picks</h3><p class="s">Lines seen ${seen}. ${Date.now()-new Date(P().seen)>216e5?'That was hours ago, so many may have moved. ':''}Before you enter, check that the line is the same and that Less or More is offered.</p><div id="pickcards" class="grid" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))">${list.slice(0,S.more).map(pickCard).join('')}</div>${list.length>S.more?'<button data-morepicks>Show more</button>':''}`:'<p class="note">No picks to enter right now. New ones show up between 7 and 9 on the morning of a game day.</p>'+underWay()}
 <h3 style="margin-top:10px">Paper record</h3>${slipRecord()}${SURE.slips}`;
 }
 /* Once every game has started, show how today's picks are doing. */

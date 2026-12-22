@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -141,6 +142,10 @@ def project_days(
     for date in dates:
         games = tonight.fixtures(season.schedule, date)
         lines = {g.game_id: tonight.fetch_line(g.game_id) for g in games}
+        known = sum(not math.isnan(spread) for spread, _ in lines.values())
+        LOG.info(
+            "%s: betting lines for %d of %d games", date, known, len(games)
+        )
         table = tonight.describe(store, games, out, lines)
         means |= tonight.project(models, table)
     return means

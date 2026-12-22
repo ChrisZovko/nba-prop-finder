@@ -75,7 +75,15 @@ injury news, which the live app uses.
 | - FanDuel and DraftKings only | 1,751 | +6.0% | +1.3% to +10.9% |
 | Prices from the night before | 497 | +9.0% | +0.6% to +17.3% |
 | Prices within 5 hours of tip-off | 1,446 | about 0% | -5% to +5% |
+| 2023-24 to 2025-26, average prices | 4,384 | +0.5% | -2.9% to +4.4% |
+| - shopping for prices 2.5 points better | 8,507 | +2.8% | +0.2% to +5.3% |
+| - also knowing who was dressed | 10,398 | +4.6% | +2.2% to +6.9% |
 | A typical sportsbook prop | | -6.6% | |
+
+The older seasons are a harder test: prices from about two hours before
+tip-off, against projections made without that day's news. The live app sits
+between the last two lines, because it knows the injury list but not every
+late scratch.
 
 **How good are the projections?** Averaged with the books' own numbers they
 came out ahead of the books alone on all five main stats this season. On
