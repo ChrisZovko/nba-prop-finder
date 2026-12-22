@@ -173,6 +173,8 @@ def test_the_record_keeps_the_first_line(tmp_path: Path) -> None:
     done = pickem.grade(log, {(5, 1, "PTS"): 12.0}, {5})
     assert done.hit.tolist()[0] == 1.0 and np.isnan(done.hit.tolist()[1])
     assert pickem.summary(done)["hits"] == 1
+    today = pickem.on_day(done, "2026-12-22")
+    assert [row[-1] for row in today] == [1.0, None]
     assert pickem.outcome(LESS, 20.0, 20.0) is None
 
 

@@ -337,6 +337,13 @@ def recent(log: pd.DataFrame) -> list[list]:
     return done[keep].to_numpy().tolist()
 
 
+def on_day(log: pd.DataFrame, date: str) -> list[list]:
+    """One day's picks, for the evening when every game has started."""
+    keep = ["name", "stat", "side", "line", "actual", "hit"]
+    rows = log.loc[log.date == date, keep].astype(object)
+    return rows.where(rows.notna(), None).to_numpy().tolist()
+
+
 def _day_file(folder: Path, date: str) -> Path:
     return folder / f"pickem_{date}.json.gz"
 

@@ -186,8 +186,13 @@ function drawSlips(){
   const list=openPicks();if(!S.legs)fill();
   const seen=P().seen?new Date(P().seen).toLocaleString('en-US',{weekday:'long',hour:'numeric',minute:'2-digit',timeZone:'America/New_York'})+' ET':'';
   $('slips').innerHTML=`<h2>PrizePicks</h2><p>PrizePicks pays the same however far off its line is. These are the lines furthest from our numbers.</p>${addToHome()}
-${list.length?`${slipCard()}<h3>${list.length} picks</h3><p class="s">Lines seen ${seen}. Before you enter, check that the line is the same and that Less or More is offered.</p><div id="pickcards" class="grid" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))">${list.slice(0,S.more).map(pickCard).join('')}</div>${list.length>S.more?'<button data-morepicks>Show more</button>':''}`:'<p class="note">No picks right now. New ones show up between 7 and 9 on the morning of a game day.</p>'}
+${list.length?`${slipCard()}<h3>${list.length} picks</h3><p class="s">Lines seen ${seen}. Before you enter, check that the line is the same and that Less or More is offered.</p><div id="pickcards" class="grid" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))">${list.slice(0,S.more).map(pickCard).join('')}</div>${list.length>S.more?'<button data-morepicks>Show more</button>':''}`:'<p class="note">No picks to enter right now. New ones show up between 7 and 9 on the morning of a game day.</p>'+underWay()}
 <h3 style="margin-top:10px">Paper record</h3>${slipRecord()}${SURE.slips}`;
+}
+/* Once every game has started, show how today's picks are doing. */
+function underWay(){
+  const rows=P().today;if(!rows.length)return '';
+  return `<h3>Today's picks</h3><div>${rows.map(([n,st,side,l,a,h])=>`<div class="leg"><div><b>${esc(n)}</b><br>${side==='more'?'More':'Less'} than ${l} ${NAMES[st]}${a==null?'':` <small>finished with ${a}</small>`}</div><span class="gap ${h?'up':''}">${h==null?(a==null?'':'Tie'):h?'Hit':'Missed'}</span></div>`).join('')}</div>`;
 }
 const installed=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone;
 const addToHome=()=>/iphone|ipad/i.test(navigator.userAgent)&&!installed()&&!local.get('homehint',0)?'<div class="note row" style="align-items:center"><span style="flex:3">Want this as an app? Tap Share, then "Add to Home Screen".</span><button data-hidehint>Got it</button></div>':'';

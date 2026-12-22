@@ -112,8 +112,8 @@ class Prices:
     reports: list[Report]
 
 
-def from_espn(prices: list[Price]) -> list[Quote]:
-    """Treat ESPN's DraftKings lines like any other book's."""
+def from_espn(prices: list[Price], games: set[int]) -> list[Quote]:
+    """Treat ESPN's DraftKings lines for `games` like any other book's."""
 
     def total(price: int | None) -> float | None:
         return feeds.decimal(price) if price else None
@@ -129,7 +129,7 @@ def from_espn(prices: list[Price]) -> list[Quote]:
             total(p.under),
         )
         for p in prices
-        if p.stat in market.CURVES
+        if p.stat in market.CURVES and p.game_id in games
     ]
 
 
@@ -177,7 +177,9 @@ def collect(
         LOG.info("%s", haul.report)
     offers = [mirror_offers(slate, season), *(h.offers for h in hauls)]
     return Prices(
-        feeds.merge([*(h.quotes for h in hauls), from_espn(espn)]),
+        feeds.merge(
+            [*(h.quotes for h in hauls), from_espn(espn, set(slate.dates))]
+        ),
         pickem.newest(offers),
         [h.report for h in hauls],
     )
@@ -359,6 +361,7 @@ def scan(
         "games": slate.games,
         "record": pickem.summary(picks),
         "recent": pickem.recent(picks),
+        "today": pickem.on_day(picks, f"{now:%Y-%m-%d}"),
         "lines": len(rated),
     }
     return {"market": books, "pickem": slips}, prices, means

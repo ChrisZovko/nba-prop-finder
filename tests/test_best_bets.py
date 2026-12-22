@@ -17,6 +17,7 @@ from conftest import ROOT, run_js
 from propfinder import feeds, market, paper, value
 from propfinder.feeds import Quote
 from propfinder.learner import Learner
+from propfinder.odds import Price
 
 RULES = value.load_rules(ROOT / "rules.json")
 NOW = datetime(2026, 12, 22, 9, 0, tzinfo=ZoneInfo("America/New_York"))
@@ -275,6 +276,28 @@ def test_all_lines_and_best_bets_agree() -> None:
         "c": market.CURVES["PTS"],
     }
     assert run_js(body, data) == pytest.approx(want, abs=2e-3)
+
+
+def test_started_games_are_left_out(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Late in the evening, prices for games under way are ignored."""
+    for name in ("PROPLINE_KEY", "ODDS_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(
+        value.odds, "get_json", lambda url: ({"props": []}, {})
+    )
+    espn = [
+        Price(game, 6 + game, "PTS", 21, -110, -110, "DraftKings")
+        for game in (1, 2)
+    ]
+    upcoming = {"id": 2, "home": "AAA", "away": "BBB", "tip": NOW.isoformat()}
+    slate = value.Slate([upcoming], {2: "2026-12-22"}, {2: "A"}, {})
+    box = pd.DataFrame({"pid": [8], "name": ["One"], "team": ["AAA"]})
+    meter = feeds.Meter(tmp_path / "meter.json", NOW)
+    got = value.collect(slate, value.Season(box, set()), espn, meter)
+    assert [q.game_id for q in got.quotes] == [2]
+    assert len(value.board_prices(espn, got.quotes, {1, 2})) == 2
 
 
 def test_stakes_stay_small() -> None:
