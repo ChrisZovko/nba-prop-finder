@@ -178,7 +178,7 @@ ${tiny(x)}<p class="s">We expect ${x.mean}. He averages ${x.average}, and this w
 }
 function slipRecord(){
   const r=P().record,need=needed(6,'flex');
-  if(!r.picks)return '<p>No graded picks yet. Every pick shown here is written down before the game and graded after it. None are ever removed.</p>';
+  if(!r.picks)return '<p>No graded picks yet. Every pick shown within 4 hours of us seeing its line is written down, then graded after the game. None are removed once a game is over.</p>';
   return `<div class="stats"><div><div class="big">${r.hits}-${r.picks-r.hits}</div><small>since ${shortDay(r.since)}</small></div><div><div class="big ${r.hits/r.picks>need?'up':''}">${(r.hits/r.picks*100).toFixed(1)}%</div><small>hit</small></div><div><div class="big">${(need*100).toFixed(1)}%</div><small>needed to profit</small></div></div><p class="s">The true hit rate is likely between ${pct(r.range[0])} and ${pct(r.range[1])}.</p>
 <details><summary>Latest graded picks</summary>${P().recent.map(([d,n,st,side,l,a,h])=>`<div class="leg"><div><b>${esc(n)}</b> ${side} than ${l} ${NAMES[st]}<br><small>${shortDay(d)}, finished with ${a}</small></div><span class="gap ${h?'up':''}">${h?'Hit':'Missed'}</span></div>`).join('')}</details>`;
 }

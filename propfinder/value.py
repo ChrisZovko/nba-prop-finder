@@ -347,8 +347,10 @@ def scan(
     bets.to_csv(archive / "paper.csv", index=False)
     rated = rate_offers(prices.offers, means, rules)
     chosen = pickem.choose(rated, rules.shown)
-    pickem.keep_lines(archive, rated, slate.dates)
-    picks = pickem.write_down(picks, chosen, slate.dates, hours, plain)
+    pickem.keep_lines(archive, pickem.fresh(rated, now), slate.dates)
+    picks = pickem.write_down(
+        picks, pickem.fresh(chosen, now), slate.dates, hours, plain
+    )
     picks.to_csv(archive / "pickem.csv", index=False)
     books = describe(prices.quotes, found, slate, names, rules)
     books |= {

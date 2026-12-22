@@ -58,6 +58,7 @@ BREAK_EVEN = 0.542
 STRONGEST = 0.68
 SHOWN, PER_GAME = 60, 10
 SLIP = 6
+FRESH_HOURS = 4
 RECENT = 60
 BOOTSTRAPS = 2000
 COLUMNS = (
@@ -215,6 +216,16 @@ def choose(rated: list[Rated], shown: Learner) -> list[Rated]:
         games[game] += 1
         out.append(replace(pick, chance=float(chance)))
     return out[:SHOWN]
+
+
+def fresh(rated: list[Rated], now: datetime) -> list[Rated]:
+    """Leave out lines seen hours ago.
+
+    They may have moved since, so beating one proves nothing. They are
+    kept off the record and out of the learning.
+    """
+    oldest = pd.Timestamp(now) - pd.Timedelta(hours=FRESH_HOURS)
+    return [r for r in rated if pd.Timestamp(r.offer.seen) >= oldest]
 
 
 def hit_counts(chances: list[float]) -> np.ndarray:

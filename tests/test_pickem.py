@@ -178,6 +178,15 @@ def test_the_record_keeps_the_first_line(tmp_path: Path) -> None:
     assert pickem.outcome(LESS, 20.0, 20.0) is None
 
 
+def test_old_lines_stay_off_the_record() -> None:
+    """A morning line first shown at night proves nothing."""
+    pick = rated(1, 0.6)
+    early = pd.Timestamp("2026-12-22T08:00-05:00").to_pydatetime()
+    night = pd.Timestamp("2026-12-22T22:00-05:00").to_pydatetime()
+    assert pickem.fresh([pick], early) == [pick]
+    assert not pickem.fresh([pick], night)
+
+
 def test_the_rule_learns_each_day_once(tmp_path: Path) -> None:
     """Lines that keep going under teach the rule to lean that way."""
     rule, day = plain_rule(0.0), "2026-12-22"
