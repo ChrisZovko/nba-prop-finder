@@ -8,6 +8,7 @@
     PRA: [0, 1, 2], PR: [0, 1], PA: [0, 2], RA: [1, 2], STOCKS: [4, 5],
   };
   const MIN_EXPECTED = 0.05, ONE_SIDED_MARGIN = 0.03, KEY_MINUTES = 20;
+  const HOUR = 36e5, SAME_GAME_HOURS = 6;
 
   const implied = a => (a > 0 ? 100 / (a + 100) : -a / (-a + 100));
   const decimal = a => (a > 0 ? 1 + a / 100 : 1 + 100 / -a);
@@ -192,7 +193,7 @@
   }
 
   /* ---- Best bets. The rule lives in propfinder/market.py. ---- */
-  const HOUR = 36e5, WORTH_IT = 1.01, QUARTER = 0.25, MOST_AT_RISK = 0.01;
+  const WORTH_IT = 1.01, QUARTER = 0.25, MOST_AT_RISK = 0.01;
 
   const boosted = (odds, boost) => 1 + (odds - 1) * (1 + boost);
 
@@ -256,7 +257,61 @@
     const raw = Math.max(less, 1 - less);
     const honest = sigmoid(rules.shown.one + rules.shown.score * logit(Math.min(raw, strongest)));
     const keep = raw >= good && honest >= breakEven;
-    return { side: less >= 0.5 ? 'less' : 'more', chance: keep ? honest : Math.min(raw, honest), keep };
+    return { side: less >= 0.5 ? 'less' : 'more', raw, chance: keep ? honest : Math.min(raw, honest), keep };
+  }
+
+  /* Same simplification as clean_name in odds.py. */
+  const cleanName = name => name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/\b(jr|sr|ii|iii|iv)\b\.?/g, '').replace(/[^a-z]/g, '');
+
+  /* The lines sent with the page: [player, stat, line, [more, less], time]. */
+  const readOffers = rules => rules.offers.map(([player, stat, line, open, time]) =>
+    ({ player, stat: rules.stats[stat], line, open, seen: rules.times[time] }));
+
+  /* Lines from the daily copy of the board, matched by name and start time. */
+  function readMirror(rules, payload) {
+    const byName = new Map(), tips = new Map(rules.games.map(g => [g.id, +new Date(g.tip)])), out = [];
+    rules.players.forEach((p, i) => {
+      const name = cleanName(p.name);
+      byName.set(name, [...(byName.get(name) || []), i]);
+    });
+    for (const row of payload.props || []) {
+      const stat = rules.labels[row.stat], start = +new Date(row.startTimeIso);
+      if (!stat || row.oddsType !== 'standard') continue;
+      const player = (byName.get(cleanName(String(row.player || ''))) || [])
+        .find(i => Math.abs(tips.get(rules.players[i].game) - start) <= SAME_GAME_HOURS * HOUR);
+      if (player == null) continue;
+      out.push({ player, stat, line: +row.line, open: [1, 1], seen: String(row.providerFetchedAt || payload.scrapedAt) });
+    }
+    return out;
+  }
+
+  /* Keep the latest line for each player and stat. */
+  function newestLines(...groups) {
+    const best = new Map();
+    for (const o of groups.flat()) {
+      const key = o.player + o.stat, old = best.get(key);
+      if (!old || new Date(o.seen) > new Date(old.seen)) best.set(key, o);
+    }
+    return [...best.values()];
+  }
+
+  /* Each player's best line, when it clears the bar. Mirrors rate() and
+     choose(), so the page and the record agree. */
+  function choosePicks(rules, offers) {
+    const [most, perGame] = rules.limits, players = new Set(), games = {}, out = [];
+    const rated = offers.map(o => {
+      const p = rules.players[o.player], i = rules.stats.indexOf(o.stat), curve = p.curves[i];
+      const mine = { ...o, game: p.game, pid: p.pid, name: p.name, team: p.team, curve, mean: curve[0], average: p.average[i], values: p.recent.map(g => g[i]) };
+      return { ...mine, ...rateLine(rules, mine, o.line) };
+    }).filter(x => x.open[x.side === 'more' ? 0 : 1]);
+    rated.sort((a, b) => b.raw - a.raw || a.pid - b.pid || (a.stat < b.stat ? -1 : 1));
+    for (const x of rated) {
+      if (!x.keep || players.has(x.pid) || (games[x.game] || 0) >= perGame) continue;
+      players.add(x.pid); games[x.game] = (games[x.game] || 0) + 1;
+      out.push(x);
+    }
+    return out.slice(0, most);
   }
 
   /* Chance of exactly 0, 1, 2 and so on of the picks landing. */
@@ -310,7 +365,7 @@
   const api = {
     priceMarket, bestPicks, boostPicks, stakeFor, boosted, listedOut, projectSimple, implied, decimal, american,
     tail, solveMean, weigh, ownShare, project, projectMinutes, score, splits, settle, value,
-    rateLine, hitCounts, payTable, rateSlip, fillSlip, settleSlip,
+    rateLine, cleanName, readOffers, readMirror, newestLines, choosePicks, hitCounts, payTable, rateSlip, fillSlip, settleSlip,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Engine = api;
 })(typeof self !== 'undefined' ? self : this);

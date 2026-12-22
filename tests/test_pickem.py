@@ -12,6 +12,7 @@ from conftest import run_js
 
 from propfinder import feeds, pickem, value
 from propfinder.learner import Learner, unpack
+from propfinder.odds import clean_name
 from propfinder.pickem import LESS, MORE, Offer, Rated
 
 TIP = "2026-12-22T19:30:00-05:00"
@@ -159,6 +160,89 @@ def test_a_moved_line_is_rated_the_same_way_on_the_site() -> None:
     assert {bool(kept) for _, kept in want} == {True, False}
 
 
+def board_of(rules: value.Rules) -> tuple[list[Offer], list[dict], dict]:
+    """A made-up evening: lines, players, and our chance on each line."""
+    rng = np.random.default_rng(3)
+    offers, players, numbers = [], [], {}
+    for pid in range(40):
+        game, curves = pid // 20, []
+        for stat in pickem.KINDS:
+            mean = round(float(rng.uniform(0.6, 24)), 3)
+            spread = round(rules.evidence.spread(stat, mean, 30.0), 4)
+            curves.append([mean, spread])
+            line = max(0.5, round(2 * mean * rng.uniform(0.8, 1.25)) / 2)
+            sides = (MORE,) if rng.random() < 0.2 else (LESS, MORE)
+            offers.append(Offer(game, pid, stat, line, TIP, sides))
+            over = rules.evidence.chance_over(stat, mean, 30.0, line)
+            numbers[game, pid, stat] = (mean, 1 - over)
+        size = len(curves)
+        players.append(
+            {
+                "game": game,
+                "pid": pid,
+                "name": f"José Player{chr(97 + pid % 26) * 2} Jr.",
+                "team": "BOS",
+                "curves": curves,
+                "average": [1.0] * size,
+                "recent": [[1] * size] * 3,
+            }
+        )
+    return offers, players, numbers
+
+
+def test_the_page_makes_the_picks_we_record() -> None:
+    """The site rates and chooses exactly what the scan writes down."""
+    rules = value.load_rules(Path(__file__).parents[1] / "rules.json")
+    offers, players, numbers = board_of(rules)
+    now = pd.Timestamp(TIP).to_pydatetime()
+    page = pickem.pack(offers, players, now) | {
+        "rule": rules.pickem.named(),
+        "shown": rules.shown.named(),
+    }
+    rated_all = pickem.rate(offers, numbers, rules.pickem)
+    want = pickem.choose(rated_all, rules.shown)
+    got = run_js("return E.choosePicks(d,E.readOffers(d))", page)
+    assert len(want) > 10
+    assert [(g["pid"], g["stat"], g["line"], g["side"]) for g in got] == [
+        (w.offer.pid, w.offer.stat, w.offer.line, w.side) for w in want
+    ]
+    assert [g["chance"] for g in got] == pytest.approx(
+        [w.chance for w in want], abs=2e-3
+    )
+
+
+def test_the_page_reads_the_daily_copy_the_same_way() -> None:
+    """Names, games and stats are matched as the scan matches them."""
+    names = ["José Alvarado", "Jimmy Butler III", "O.G. Anunoby", "Al Reeve"]
+    games = [GAME, GAME | {"id": 6, "tip": "2026-12-24T19:30:00-05:00"}]
+    base = {"oddsType": "standard", "startTimeIso": TIP, "line": "10.5"}
+    rows = [
+        base | {"player": "Jose Alvarado", "stat": "Points"},
+        base | {"player": "Jimmy Butler", "stat": "Personal Fouls"},
+        base | {"player": "OG Anunoby", "stat": "Dunks"},
+        base | {"player": "OG Anunoby", "stat": "Rebounds", "line": "4"},
+        base | {"player": "Al Reeve", "stat": "Points", "oddsType": "goblin"},
+        base | {"player": "Somebody Else", "stat": "Points"},
+    ]
+    copy = {"props": rows, "scrapedAt": "2026-12-22T12:06:00Z"}
+    ids = {clean_name(name): pid for pid, name in enumerate(names)}
+    want = pickem.read_mirror(copy, ids, dict.fromkeys(ids.values(), GAME))
+    players = [
+        {"game": game["id"], "pid": pid, "name": name}
+        for game in games
+        for pid, name in enumerate(names)
+    ]
+    page = {"players": players, "games": games, "labels": pickem.STATS}
+    body = "return E.readMirror(d.page,d.copy)"
+    got = run_js(body, {"page": page, "copy": copy})
+    assert len(want) == 3
+    assert [
+        (players[g["player"]]["game"], g["player"], g["stat"], g["line"])
+        for g in got
+    ] == [(w.game_id, w.pid, w.stat, w.line) for w in want]
+    assert {g["seen"] for g in got} == {w.seen for w in want}
+
+
 def test_slips_settle_with_ties_and_absences() -> None:
     """A sit-out drops the slip a size, and Flex pays for near misses."""
     legs = [
@@ -238,5 +322,6 @@ def test_empty_boards_are_fine() -> None:
     """A day without games produces an empty page, not an error."""
     now = pd.Timestamp("2026-12-25T09:00-05:00").to_pydatetime()
     assert not pickem.rate([], {}, plain_rule())
-    assert not pickem.pack([], {}, {}, now)["picks"]
+    page = pickem.pack([], [], now) | {"rule": {}, "shown": {}}
+    assert not run_js("return E.choosePicks(d,E.readOffers(d))", page)
     assert pickem.summary(pickem.read_log(Path("missing.csv")))["picks"] == 0

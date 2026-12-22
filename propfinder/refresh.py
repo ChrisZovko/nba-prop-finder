@@ -172,11 +172,13 @@ def make_slate(
     """Gather what the value scan needs to know about the games."""
     homes = dict(zip(schedule.game_id.astype(int), schedule.home_display_name))
     games = [game for _, found in days for game in found]
+    later = [] if days[1][1] else board.slate(schedule, days[1][0])
     return value.Slate(
         games,
         {game["id"]: day for day, found in days for game in found},
         {game["id"]: homes[game["id"]] for game in games},
         means,
+        later,
     )
 
 
@@ -219,8 +221,8 @@ def build_board(
     blocks, prices, means = scanned
     ids = {game["id"] for game in today}
     lines = value.board_prices(espn, prices.quotes, ids)
-    if today and not lines and not blocks["pickem"]["picks"]:
-        raise SystemExit("No prices came back, so the old board was kept.")
+    if today and not lines and not blocks["pickem"]["offers"]:
+        LOG.warning("No prices came back.")
     rules = value.load_rules(ROOT / "rules.json")
     stamp = now.strftime("%A, %B %-d at %-I:%M %p ET")
     notes = {
@@ -256,7 +258,7 @@ def main() -> None:
     out = board.expected_out(season.games, injuries)
     days = upcoming(season.schedule, date, now)
     today = board.slate(season.schedule, date)
-    wanted = [date, *(day for day, found in days[1:] if found)]
+    wanted = [day for day, _ in days]
     means, calls = project_days(season, wanted, date, out)
     espn = espn_prices(today)
     finished = season.schedule[season.schedule.status_type_completed]
@@ -274,7 +276,7 @@ def main() -> None:
         "%d games, %d lines, %d PrizePicks picks",
         len(today),
         len(data["lines"]),
-        len(data["pickem"]["picks"]),
+        data["pickem"]["picks"],
     )
 
 

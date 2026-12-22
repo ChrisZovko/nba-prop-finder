@@ -419,38 +419,40 @@ def learn_shown(rule: Learner, log: pd.DataFrame, date: str) -> bool:
     return True
 
 
-def pack(
-    picks: list[Rated],
-    names: dict[int, tuple[str, str]],
-    facts: dict[tuple[int, str], dict],
-    now: datetime,
-) -> dict:
-    """Shape the picks for the site."""
-    rows = []
-    for pick in picks:
-        o = pick.offer
-        name, team = names.get(o.pid, ("", ""))
-        rows.append(
-            {
-                "game": o.game_id,
-                "pid": o.pid,
-                "name": name,
-                "team": team,
-                "stat": o.stat,
-                "line": o.line,
-                "side": pick.side,
-                "chance": round(pick.chance, 4),
-                "mean": round(pick.mean, 1),
-                **facts.get((o.pid, o.stat), {}),
-            }
-        )
-    seen = max((p.offer.seen for p in picks), default="")
+def pack(offers: list[Offer], players: list[dict], now: datetime) -> dict:
+    """Shape the lines for the site, which rates them by itself.
+
+    That way the page can also rate a line that has moved, or a newer
+    copy of the board it finds on its own.
+
+    Args:
+        offers: Every line seen.
+        players: One entry per player and game, from `value.pool`.
+        now: When the projections were made.
+    """
+    spot = {(p["game"], p["pid"]): n for n, p in enumerate(players)}
+    known = [o for o in offers if (o.game_id, o.pid) in spot]
+    times = sorted({o.seen for o in known})
     return {
-        "picks": rows,
+        "offers": [
+            [
+                spot[o.game_id, o.pid],
+                KINDS.index(o.stat),
+                o.line,
+                [int(side in o.sides) for side in (MORE, LESS)],
+                times.index(o.seen),
+            ]
+            for o in known
+        ],
+        "times": times,
+        "players": players,
+        "stats": KINDS,
+        "labels": STATS,
+        "mirror": MIRROR,
         "power": POWER,
         "flex": FLEX,
         "size": SLIP,
         "bar": [GOOD, BREAK_EVEN, STRONGEST],
-        "seen": seen,
+        "limits": [SHOWN, PER_GAME],
         "taken": now.isoformat(timespec="minutes"),
     }

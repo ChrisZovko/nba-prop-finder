@@ -27,6 +27,15 @@ Never put a key in a file or a chat. A key from The Odds API also works, as
 `ODDS_API_KEY`. That service charges per market, so its credits are spread
 evenly over the month.
 
+## If it stops updating
+
+The board rebuilds every half hour from 7 AM to 1 AM Eastern. The page says so
+if that has not happened for ten hours. To restart it, open the Actions tab,
+choose "Refresh board" and press "Run workflow".
+
+Even without an update the page looks up the morning's PrizePicks lines
+itself, and rates them with the last projections it has.
+
 ## How it works
 
 1. **Memory.** `memory.py` replays every box score since 2011-12. Older games
@@ -67,7 +76,9 @@ are 95%, resampling whole games or days.
 
 The hit rate alone points to about $1.45 back per $1, so some of the $1.74
 was luck. Using only sportsbook numbers recorded hours before the lines gave
-the same hit rate. Two things could not be checked: whether Less was open on
+the same hit rate. With no sportsbook numbers at all, as before the books post
+in the morning, the same rule made 2,993 picks and hit 57.3% (55.3% to
+59.2%). Two things could not be checked: whether Less was open on
 every line, and what each state pays. The test also could not see that day's
 injury news, which the live app uses.
 

@@ -8,7 +8,7 @@ const PRESETS={best:{sort:'gap',kind:'all',side:'all',chance:0,rate:0,gap:-10,lo
 const PAGE=30;
 const fresh=()=>({...PRESETS.best,preset:'best',text:'',game:'all',stats:[],weight:B?Math.round(E.ownShare(B.weights)*100):50,started:true});
 let B,byId,store;
-const S={f:fresh(),flips:{},prices:{},slip:[],bets:[],show:PAGE,tab:'slips',rows:[],stake:10,payout:'',mine:null,boost:0,bank:500,picks:[],setup:false,legs:null,kind:'flex',more:12,moved:{}};
+const S={f:fresh(),flips:{},prices:{},slip:[],bets:[],show:PAGE,tab:'slips',rows:[],stake:10,payout:'',mine:null,boost:0,bank:500,picks:[],setup:false,legs:null,kind:'flex',more:12,moved:{},offers:[],list:[],touched:false};
 const BOOSTS=[0,10,20,25,30,33,40,50,100];
 const local={get(k,d){try{return JSON.parse(localStorage.getItem('pf-'+k))??d}catch{return d}},set(k,v){try{localStorage.setItem('pf-'+k,JSON.stringify(v))}catch{}}};
 const pct=x=>Math.round(x*100)+'%',pts=x=>{const v=(x*100).toFixed(1).replace(/^-0\.0$/,'0.0');return(+v>0?'+':'')+v},odd=a=>(a>0?'+':'')+a,money=x=>(x<0?'-$':'$')+Math.abs(x).toFixed(2);
@@ -139,10 +139,23 @@ function track(legs,price,chance){
   store.save(b).then(()=>toast('Added to My bets')).catch(()=>toast('Could not save that bet. Try again.'));
 }
 /* ---------------- PrizePicks ---------------- */
+const etDay=t=>new Date(t).toLocaleDateString('en-CA',{timeZone:'America/New_York'});
+const etTime=t=>new Date(t).toLocaleString('en-US',{weekday:'long',hour:'numeric',minute:'2-digit',timeZone:'America/New_York'})+' ET';
+const etHour=t=>+new Date(t).toLocaleString('en-US',{hour:'2-digit',hourCycle:'h23',timeZone:'America/New_York'});
+const newest=list=>list.reduce((t,x)=>Math.max(t,+new Date(x.seen)),0);
+function setOffers(list){S.offers=list;S.list=E.choosePicks(P(),list);if(!S.touched)S.legs=null}
+/* The daily copy lands around 7 AM. Read it here if our own update has not. */
+async function freshLines(){
+  const last=newest(S.offers);if(etDay(last)===etDay(Date.now())&&etHour(last)>=7)return;
+  try{const r=await fetch(P().mirror,{cache:'no-cache'});if(!r.ok)return;
+    const found=E.readMirror(P(),await r.json());if(newest(found)<=last)return;
+    setOffers(E.newestLines(S.offers,found));header();if(S.tab==='slips')drawSlips();
+  }catch(e){console.warn('No newer lines',e)}
+}
 const P=()=>B.pickem,legId=x=>x.pid+'|'+x.stat;
 /* Every pick at the line in the person's app, when they have typed one in. */
 const atLine=x=>{const to=S.moved[legId(x)];return to==null||to===x.line?{...x,keep:true}:{...x,line:to,...E.rateLine(P(),x,to)}};
-const picksNow=()=>P().picks.map(atLine);
+const picksNow=()=>S.list.map(atLine);
 const slipLegs=()=>{const all=picksNow();return(S.legs||[]).map(id=>all.find(x=>legId(x)===id)).filter(Boolean)};
 const table=(size,kind=S.kind)=>E.payTable(P(),kind,size);
 const slipRating=()=>{const c=slipLegs().map(x=>x.chance);return E.rateSlip(c,table(c.length)||{},S.bank)};
@@ -176,7 +189,7 @@ function tiny(x){
 function pickCard(x){
   const ten=x.values.slice(-10),g=P().games.find(g=>g.id===x.game),home=x.team===g.home,on=(S.legs||[]).includes(legId(x)),out=B.players.length?outFor(x.team).filter(m=>m.id!==x.pid).slice(0,2).map(last):[];
   return `<article class="card"><div class="top"><div><div class="pick">${x.side==='more'?'More':'Less'} than ${x.line}</div><div>${NAMES[x.stat]}${APP_NAMES[x.stat]?` <small>("${APP_NAMES[x.stat]}")</small>`:''}</div><div><b>${esc(x.name)}</b></div><small>${esc(x.team)} ${home?'vs':'at'} ${esc(home?g.away:g.home)}, ${when(g)}</small></div><div class="side"><div class="price">${pct(x.chance)}</div><small>${x.keep?'chance':'too low now'}</small></div></div>
-${tiny(x)}<p class="s">We expect ${x.mean}. He averages ${x.average}, and this would have hit in ${ten.filter(v=>x.side==='more'?v>x.line:v<x.line).length} of his last ${ten.length} games.${out.length?` ${esc(out.join(' and '))} out tonight.`:''}</p>
+${tiny(x)}<p class="s">We expect ${x.mean.toFixed(1)}. He averages ${x.average}, and this would have hit in ${ten.filter(v=>x.side==='more'?v>x.line:v<x.line).length} of his last ${ten.length} games.${out.length?` ${esc(out.join(' and '))} out tonight.`:''}</p>
 <button data-leg="${legId(x)}" class="${on?'':'main'}" aria-pressed="${on}">${on?'In your slip':'Add to slip'}</button></article>`;
 }
 function slipRecord(){
@@ -187,11 +200,13 @@ function slipRecord(){
 }
 function drawSlips(){
   const list=openPicks();if(!S.legs)fill();
-  const seen=P().seen?new Date(P().seen).toLocaleString('en-US',{weekday:'long',hour:'numeric',minute:'2-digit',timeZone:'America/New_York'})+' ET':'';
-  $('slips').innerHTML=`<h2>PrizePicks</h2><p>PrizePicks pays the same however far off its line is. These are the lines furthest from our numbers.</p>${addToHome()}
-${list.length?`${slipCard()}<h3>${list.length} picks</h3><p class="s">Lines seen ${seen}. ${Date.now()-new Date(P().seen)>216e5?'That was hours ago, so many may have moved. ':''}Before you enter, check that the line is the same and that Less or More is offered.</p><div id="pickcards" class="grid" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))">${list.slice(0,S.more).map(pickCard).join('')}</div>${list.length>S.more?'<button data-morepicks>Show more</button>':''}`:'<p class="note">No picks to enter right now. New ones show up between 7 and 9 on the morning of a game day.</p>'+underWay()}
+  const seen=newest(list),checked=new Set(P().checked.map(c=>c.join('|'))),early=list.length&&!list.some(x=>checked.has(x.game+'|'+x.pid));
+  $('slips').innerHTML=`<h2>PrizePicks</h2><p>PrizePicks pays the same however far off its line is. These are the lines furthest from our numbers.</p>${addToHome()}${stuck()}
+${list.length?`${slipCard()}<h3>${list.length} picks</h3><p class="s">Lines seen ${etTime(seen)}, our numbers ${etTime(P().taken)}. ${Date.now()-seen>216e5?'The lines are hours old, so many may have moved. ':''}${early?'No sportsbook has posted player lines yet. Picks get a little better once they do. ':''}Before you enter, check that the line is the same and that Less or More is offered.</p><div id="pickcards" class="grid" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))">${list.slice(0,S.more).map(pickCard).join('')}</div>${list.length>S.more?'<button data-morepicks>Show more</button>':''}`:'<p class="note">No picks to enter right now. New ones show up between 7 and 9 on the morning of a game day.</p>'+underWay()}
 <h3 style="margin-top:10px">Paper record</h3>${slipRecord()}${SURE.slips}`;
 }
+/* The update runs every half hour from 7 AM to 1 AM. Say so when it has not. */
+const stuck=()=>Date.now()-new Date(P().taken)>36e6?`<p class="note">Our numbers have not updated since ${etTime(P().taken)}. <a href="https://github.com/ChrisZovko/nba-prop-finder#if-it-stops-updating">Here is how to restart them.</a></p>`:'';
 /* Once every game has started, show how today's picks are doing. */
 function underWay(){
   const rows=P().today;if(!rows.length)return '';
@@ -214,7 +229,14 @@ function gameCard(g){
 <details><summary>Projected box score</summary>${g.box.map((rows,i)=>boxTable(i?g.home:g.away,rows)).join('')}<p class="s">Averages for each player if he suits up, so a team's lines add up to a bit more than its score.</p></details></article>`;
 }
 function drawGames(){
-  $('games').innerHTML=`<h2>Games</h2><p>The likely score of every game, and a box score for everyone expected to play.</p><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,380px),1fr))">${B.outlook.map(gameCard).join('')||'<p class="note">No games today.</p>'}</div>${SURE.games}`;
+  const today=etDay(Date.now()),days=[...new Set(B.outlook.map(g=>etDay(g.tip)))],keep=days.filter(d=>d>=today);
+  $('games').innerHTML=`<h2>Games</h2><p>The likely score of every game, and a box score for everyone expected to play.</p>${(keep.length?keep:days).map(d=>`<h3>${longDay(d)}</h3><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,380px),1fr))">${B.outlook.filter(g=>etDay(g.tip)===d).map(gameCard).join('')}</div>`).join('')||'<p class="note">No games today or tomorrow.</p>'}${SURE.games}`;
+}
+const longDay=d=>new Date(d+'T12:00:00').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'});
+/* Name the day of the next games on the page, which can be past midnight. */
+function header(){
+  const now=etDay(Date.now()),plays=d=>B.outlook.some(g=>etDay(g.tip)===d),next=openPicks().map(x=>etDay(P().games.find(g=>g.id===x.game).tip)).sort()[0],day=next>B.date?next:now>B.date&&plays(now)?now:B.date,n=B.outlook.filter(g=>etDay(g.tip)===day).length||(day===B.date?B.games.length:0);
+  $('title').textContent=longDay(day).split(',')[0]+"'s props";$('lead').textContent=`${longDay(day).split(', ')[1]}. ${n} ${n===1?'game':'games'}, ${(B.lines.length+S.offers.length).toLocaleString()} lines checked.`;
 }
 const M=()=>B?.market;
 const line=x=>`${x.side==='over'?'Over':'Under'} ${x.line} ${NAMES[x.stat]}`;
@@ -276,7 +298,7 @@ document.addEventListener('click',e=>{
   else if(d.venue){S.mine=S.mine.includes(d.venue)?S.mine.filter(x=>x!==d.venue):[...S.mine,d.venue];local.set('mine',S.mine);drawBest()}
   else if('fill'in d){fill();drawSlips();$('slip').scrollIntoView({block:'nearest'})}
   else if(d.kind){S.kind=d.kind;drawSlips()}
-  else if(d.leg){const l=S.legs||[],id=d.leg;if(l.includes(id))S.legs=l.filter(x=>x!==id);else if(l.length>=6)return toast('A slip holds 6 picks. Remove one first.');else{S.legs=[...l,id];toast('Added to your slip')}drawSlips()}
+  else if(d.leg){const l=S.legs||[],id=d.leg;S.touched=true;if(l.includes(id))S.legs=l.filter(x=>x!==id);else if(l.length>=6)return toast('A slip holds 6 picks. Remove one first.');else{S.legs=[...l,id];toast('Added to your slip')}drawSlips()}
   else if('trackslip'in d)trackSlip();
   else if('morepicks'in d){S.more+=24;drawSlips()}
   else if('hidehint'in d){local.set('homehint',1);drawSlips()}
@@ -312,11 +334,10 @@ load(5).then(j=>{
   B=j;byId=new Map(B.players.map(p=>[p.id,p]));
   const old=local.get('filters2',null);S.f=fresh();if(old)S.f={...S.f,...old,text:'',game:'all',weight:S.f.weight};S.flips=local.get('flips-'+B.date,{});S.moved=local.get('moved-'+B.date,{});S.bets=local.get('bets',[]);S.bank=local.get('bank',500);
   if(M()){const all=M().venues.map(v=>v[0]);S.mine=local.get('mine',all).filter(v=>all.includes(v))}
-  const day=new Date(B.date+'T12:00:00').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'});
-  $('title').textContent=day.split(',')[0]+"'s props";$('lead').textContent=`${day.split(', ')[1]}. ${B.games.length} ${B.games.length===1?'game':'games'}, ${(B.lines.length+P().lines).toLocaleString()} lines checked.`;$('pricenote').textContent=B.oddsNote;
+  setOffers(E.readOffers(P()));header();$('pricenote').textContent=B.oddsNote;
   $('trustnote').textContent=`Our model counts for ${Math.round(E.ownShare(B.weights)*100)}% and the books for the rest. That split is learned from results and updates every day.`;$('f-game').innerHTML='<option value="all">All games</option>'+B.games.map(g=>`<option value="${g.id}">${esc(g.away)} at ${esc(g.home)}, ${clock(g)}</option>`).join('');
   $('f-stats').innerHTML=B.stats.filter(s=>B.lines.some(l=>l[1]===s)).map(s=>`<button data-stat="${s}" style="flex:none">${NAMES[s]}</button>`).join('');
-  rescore();syncFilters();drawParlay();const openTab=location.hash.slice(1);go(['slips','best','games','board','bets'].includes(openTab)?openTab:'slips');connect();
+  rescore();syncFilters();drawParlay();const openTab=location.hash.slice(1);go(['slips','best','games','board','bets'].includes(openTab)?openTab:'slips');connect();freshLines();
   if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 }).catch(e=>{$('lead').textContent='The board did not load. Refresh to try again.';console.error(e)});
 addEventListener('claude:export',e=>e.detail.setRows('#cards',visible().map(r=>({Player:r.p.name,Bet:pick(r),Price:odd(r.price),Chance:pct(r.chance),Needs:pct(r.need),Gap:pts(r.gap),Season:`${r.hits} of ${r.n}`}))));

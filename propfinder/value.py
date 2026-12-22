@@ -10,7 +10,7 @@ import json
 import logging
 import os
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -60,12 +60,16 @@ def load_rules(path: Path) -> Rules:
 
 @dataclass(frozen=True)
 class Slate:
-    """Upcoming games, and our projection for each player in them."""
+    """Upcoming games, and our projection for each player in them.
+
+    `later` holds tomorrow's games until books are likely to price them.
+    """
 
     games: list[dict]
     dates: dict[int, str]
     homes: dict[int, str]
     means: dict[Player, dict[str, float]]
+    later: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -271,24 +275,39 @@ def rate_offers(
     return pickem.rate(offers, chances, rules.pickem)
 
 
-def facts(
-    picks: list[pickem.Rated],
-    box: pd.DataFrame,
+def pool(
+    slate: Slate,
     means: dict[Player, dict[str, float]],
+    season: Season,
     rules: Rules,
-) -> dict[tuple[int, str], dict]:
-    """This season's results, and the curve to use if a line moves."""
-    out = {}
-    for pick in picks:
-        o = pick.offer
-        values = box.loc[box.pid == o.pid, o.stat].to_numpy(float)
-        minutes = means[o.game_id, o.pid]["MIN"]
-        spread = rules.evidence.spread(o.stat, pick.mean, minutes)
-        out[o.pid, o.stat] = {
-            "curve": [round(pick.mean, 4), round(spread, 4)],
-            "average": round(float(values.mean()), 1),
-            "values": values[-CHART_GAMES:].astype(int).tolist(),
-        }
+) -> list[dict]:
+    """Every player's curve for each stat, to rate any line with."""
+    names, coming = season.names(), {*slate.dates}
+    coming |= {game["id"] for game in slate.later}
+    stats = list(pickem.KINDS)
+    past = dict(tuple(season.box.groupby("pid")[stats]))
+    out = []
+    for (game, pid), mine in sorted(means.items()):
+        if game not in coming or pid not in past:
+            continue
+        rows = past[pid].to_numpy(float)
+        spreads = [
+            rules.evidence.spread(stat, mine[stat], mine["MIN"])
+            for stat in stats
+        ]
+        curves = zip((mine[stat] for stat in stats), spreads)
+        name, team = names[pid]
+        out.append(
+            {
+                "game": game,
+                "pid": pid,
+                "name": name,
+                "team": team,
+                "curves": [[round(m, 3), round(s, 4)] for m, s in curves],
+                "average": rows.mean(axis=0).round(1).tolist(),
+                "recent": rows[-CHART_GAMES:].astype(int).tolist(),
+            }
+        )
     return out
 
 
@@ -359,15 +378,17 @@ def scan(
         "record": paper.summary(bets),
         "recent": paper.recent(bets),
     }
-    known = facts(chosen, season.box, means, rules)
-    slips = pickem.pack(chosen, names, known, now) | {
+    players = pool(slate, means, season, rules)
+    priced = {(game, pid) for game, pid, _ in numbers}
+    slips = pickem.pack(prices.offers, players, now) | {
         "rule": rules.pickem.named(),
         "shown": rules.shown.named(),
-        "games": slate.games,
+        "games": [*slate.games, *slate.later],
+        "picks": len(chosen),
+        "checked": [list(player) for player in sorted(priced)],
         "record": pickem.summary(picks),
         "recent": pickem.recent(picks),
         "today": pickem.on_day(picks, f"{now:%Y-%m-%d}"),
-        "lines": len(rated),
     }
     return {"market": books, "pickem": slips}, prices, means
 
