@@ -97,6 +97,17 @@
   /* The spread measured from the book's own ladder, when there was one. */
   const ladder = m => m.book_spread || m.spread;
 
+  /* With several books in hand, their shared number beats any single one. */
+  function sharedMeans(board, means) {
+    const m = board.market, here = new Set(board.games.map(g => g.id));
+    for (const [game, pid, stat, mean, , refs] of (m ? m.rows : [])) {
+      if (!here.has(game) || refs.length < m.rules.others) continue;
+      const k = Math.max(1, Math.round(mean)), fair = tail(mean, m.curves[stat], k);
+      means.set(pid + stat, { mean: solveMean(fair, ladder(board.models[stat]), k), k, fair, two: true });
+    }
+    return means;
+  }
+
   /* The book's own expected value, read from its most balanced price. */
   function bookMeans(board, lines) {
     const best = new Map();
@@ -115,7 +126,7 @@
       const mean = solveMean(b.fair, ladder(board.models[stat]), b.k);
       means.set(key, { mean, k: b.k, fair: b.fair, two: b.two });
     }
-    return means;
+    return sharedMeans(board, means);
   }
 
   /* Start at the book's number and lean toward the stats, less so when far apart. */
@@ -185,6 +196,62 @@
     return (leg.side === 'over' ? v >= leg.k : v < leg.k) ? 'won' : 'lost';
   }
 
-  const api = { listedOut, projectSimple, implied, decimal, american, tail, solveMean, modelChance, blend, project, projectMinutes, score, splits, settle, value };
+  /* ---- Best bets. Mirrors propfinder/market.py, and a test checks it. ---- */
+  const HOUR = 36e5, WORTH_IT = 1.01, QUARTER = 0.25, MOST_AT_RISK = 0.01;
+
+  const boosted = (odds, boost) => 1 + (odds - 1) * (1 + boost);
+
+  /* Compare every price with the market's shared number. */
+  function priceMarket(m, opts) {
+    const tips = new Map(m.games.map(g => [g.id, new Date(g.tip).getTime()]));
+    const boost = opts.boost || 0, out = [];
+    for (const [i, v, line, over, under] of m.prices) {
+      const venue = m.venues[v], [game, pid, stat, mean, median, refs] = m.rows[i];
+      const hours = (tips.get(game) - opts.now) / HOUR;
+      const others = refs.filter(r => m.reference[r] !== venue[1]).length;
+      if (hours <= 0 || others < m.rules.others || (opts.venues && !opts.venues.has(venue[0]))) continue;
+      const k = Math.floor(line) + 1, chance = tail(mean, m.curves[stat], k);
+      for (const [side, raw, p] of [['over', over, chance], ['under', under, 1 - chance]]) {
+        if (raw == null || raw < m.rules.odds[0] || raw > m.rules.odds[1]) continue;
+        const odds = boosted(raw, boost);
+        out.push({
+          id: [game, pid, stat, line, side, venue[0]].join('|'), game, pid, stat, line, k, side,
+          venue, raw, odds, chance: p, need: 1 / odds, value: p * odds - 1, median, others, hours,
+          /* The worst listed price that still leaves a 1% edge. */
+          floor: 1 + (WORTH_IT / p - 1) / (1 + boost),
+        });
+      }
+    }
+    return out.sort((a, b) => b.value - a.value || a.pid - b.pid || (a.venue[0] < b.venue[0] ? -1 : 1));
+  }
+
+  /* One per player, and only so many per game. */
+  function spreadOut(picks, perGame) {
+    const players = new Set(), games = {};
+    return picks.filter(p => {
+      const who = p.game + '|' + p.pid;
+      if (players.has(who) || (games[p.game] || 0) >= perGame) return false;
+      players.add(who); games[p.game] = (games[p.game] || 0) + 1;
+      return true;
+    });
+  }
+
+  /* The tested rule: unders that clear the value bar, early enough. */
+  function bestPicks(m, opts) {
+    const side = opts.side || 'under';
+    return spreadOut(priceMarket(m, opts).filter(p =>
+      p.side === side && p.value >= m.rules.value && p.hours >= m.rules.cutoff[p.venue[2]]), m.rules.game);
+  }
+
+  /* Where a profit boost is worth the most, over or under. */
+  const boostPicks = (m, opts) => spreadOut(priceMarket(m, opts), Infinity);
+
+  /* A quarter of the textbook stake, never more than 1% of the bankroll. */
+  function stakeFor(pick, bankroll) {
+    const share = Math.min(pick.value / (pick.odds - 1) * QUARTER, MOST_AT_RISK);
+    return Math.max(1, Math.round(share * bankroll));
+  }
+
+  const api = { priceMarket, bestPicks, boostPicks, stakeFor, boosted, listedOut, projectSimple, implied, decimal, american, tail, solveMean, modelChance, blend, project, projectMinutes, score, splits, settle, value };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Engine = api;
 })(typeof self !== 'undefined' ? self : this);

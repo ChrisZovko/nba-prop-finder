@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>NBA prop finder</title>
-<meta name="claude:search" content="A phone-first NBA player prop board. It lists a day's prop prices, including alternate lines, with an estimated chance, the break-even rate and the gap between them. A person filters lines, switches players in or out, builds parlays and tracks their own bets. It looks like a basketball court in maple and red, and works like a betting research tool or odds screener.">
+<meta name="claude:search" content="A phone-first NBA player prop board. Its first page lists prices where one sportsbook is out of step with the others, with a paper record and a profit boost helper. It lists a day's prop prices, including alternate lines, with an estimated chance, the break-even rate and the gap between them. A person filters lines, switches players in or out, builds parlays and tracks their own bets. It looks like a basketball court in maple and red, and works like a betting research tool or odds screener.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600;700&display=swap">
 <style>
@@ -29,14 +29,14 @@ header{background:var(--maple);position:relative;overflow:hidden}
 header svg{position:absolute;inset:0;width:100%;height:100%}
 header .wrap{position:relative;padding-block:26px 24px;min-height:176px;display:flex;flex-direction:column;justify-content:flex-end;gap:8px}
 h1{font-size:clamp(38px,8vw,52px)}header p{font-weight:500;max-width:min(34em,56%)}@media(max-width:600px){header svg{left:22%;width:78%}h1{max-width:6em}}
-#tabs{position:fixed;inset:auto 0 0;z-index:5;background:var(--bg);border-top:1.5px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);padding:6px max(8px,calc(50vw - 300px)) calc(6px + env(safe-area-inset-bottom,0px));gap:4px}
-#tabs button{border:0;padding:6px 2px;font-size:15px}#tabs button[aria-pressed=true]{background:var(--paint);color:var(--on)}
+#tabs{position:fixed;inset:auto 0 0;z-index:5;background:var(--bg);border-top:1.5px solid var(--line);display:grid;grid-template-columns:repeat(5,1fr);padding:6px max(6px,calc(50vw - 340px)) calc(6px + env(safe-area-inset-bottom,0px));gap:4px}
+#tabs button{border:0;padding:6px 1px;font-size:15px;white-space:nowrap}#tabs button[aria-pressed=true]{background:var(--paint);color:var(--on)}
 </style>
 <header>
 <svg viewBox="0 0 800 240" preserveAspectRatio="xMaxYMid slice" aria-hidden="true"><g fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="4"><rect x="610" y="62" width="200" height="116" fill="var(--paint)" stroke="#fff"/><circle cx="610" cy="120" r="44"/><path d="M810 6H730A190 118 0 0 0 730 234H810"/><path d="M770 96V144M770 120H756"/><circle cx="750" cy="120" r="9" stroke="#fff"/></g><g stroke="#000" stroke-opacity=".07" stroke-width="2"><path d="M0 40H800M0 80H800M0 120H600M0 160H800M0 200H800"/></g></svg>
 <div class="wrap"><h1 id="title">NBA prop finder</h1><p id="lead">Loading the board…</p></div>
 </header>
-<nav id="tabs" aria-label="Sections"><button data-tab="board" aria-pressed="true">Singles</button><button data-tab="parlay" aria-pressed="false">Parlay<span id="pcount"></span></button><button data-tab="lineups" aria-pressed="false">Lineups</button><button data-tab="bets" aria-pressed="false">My bets</button></nav>
+<nav id="tabs" aria-label="Sections"><button data-tab="best" aria-pressed="true">Best bets</button><button data-tab="board" aria-pressed="false">All lines</button><button data-tab="parlay" aria-pressed="false">Parlay<span id="pcount"></span></button><button data-tab="lineups" aria-pressed="false">Lineups</button><button data-tab="bets" aria-pressed="false">My bets</button></nav>
 <style>
 main{padding-block:18px 32px}section{display:grid;gap:14px}
 h2{font-size:32px}h3{font-size:24px}
@@ -63,6 +63,9 @@ dialog{border:0;border-radius:18px;padding:0;background:var(--bg);color:var(--in
 .sheet{padding:18px 16px 28px;display:grid;gap:18px}.sheet .games{height:120px}.sheet ul{margin:0;padding-left:20px;display:grid;gap:6px}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th{text-align:right;font-size:14px;color:var(--soft);font-weight:600}td,th{padding:9px 4px;border-bottom:1px solid var(--line);text-align:right}td:first-child,th:first-child{text-align:left}tr.on td{background:var(--tint);font-weight:700}
 .big{font:700 clamp(30px,9vw,44px)/1 "Barlow Condensed","Arial Narrow",sans-serif}
+.side{flex:none;text-align:right}#best details:first-of-type{border:0;padding:0}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chips button{padding-inline:12px}
+.book{font-weight:700}.list{padding-left:20px;margin-bottom:0;display:grid;gap:8px}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 .leg{display:flex;justify-content:space-between;gap:10px;align-items:center;border-bottom:1px solid var(--line);padding-block:8px}
 .team{border:1.5px solid var(--line);border-radius:14px;padding:14px;display:grid;gap:4px;align-content:start}.team .leg{padding-block:4px}.team button{min-width:76px}
@@ -70,7 +73,8 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th{t
 details{border-top:1.5px solid var(--line);padding-top:14px}summary{cursor:pointer;font-weight:700;min-height:32px}details>*+*{margin-top:10px}
 </style>
 <main class="wrap">
-<section id="board">
+<section id="best"></section>
+<section id="board" hidden>
 <div class="scroll" id="presets"><button data-preset="best" aria-pressed="true">Best priced</button><button data-preset="likely" aria-pressed="false">Hits most</button><button data-preset="alts" aria-pressed="false">Alternates</button><button data-preset="long" aria-pressed="false">Long shots</button><button id="toggle" aria-expanded="false">Filters</button></div>
 <div id="filters" hidden>
 <div class="grid"><label>Player<input id="f-text" type="search" placeholder="Search a name" autocomplete="off"></label><label>Game<select id="f-game"></select></label><label>Sort by<select id="f-sort"><option value="gap">Price gap</option><option value="chance">Chance to hit</option><option value="rate">Season hit rate</option><option value="value">Return per $1</option></select></label></div>
@@ -89,7 +93,7 @@ details{border-top:1.5px solid var(--line);padding-top:14px}summary{cursor:point
 <p>The stats side is a machine-learned model trained on about 128,000 player games from six NBA seasons. It weighs 180 facts per player, including form, minutes, shot volume, rest, the opponent by position, and which teammates are missing. When it and the book are far apart, the book gets more say, because that usually means news the stats have not seen.</p>
 <p><b>Reality check.</b> We graded it on 766 DraftKings prices from 16 games over three December nights. Betting $1 wherever a player's plain season hit rate beat the price by 5 points lost $47.66 over 373 bets. The trained model lost $21.51 over 211 bets, which is no better than random picks would be expected to do after the book's cut. The book's own numbers were the most accurate of all. Treat a positive gap as a lead to check, not proof of an edge.</p>
 <p id="trustnote"></p>
-<p>Prices here are from DraftKings and go stale quickly. Open any line and type the price you see in your own app to update the math.</p></details>
+<p>Prices go stale quickly. Open any line and type the price you see in your own app to update the math.</p></details>
 </section>
 <section id="parlay" hidden></section>
 <section id="lineups" hidden><h2>Who is playing</h2><p id="injnote" class="s"></p><p>Tap a player to switch them in or out. Every teammate's numbers update right away.</p><div id="teams" class="grid"></div></section>
@@ -107,7 +111,8 @@ const PRESETS={best:{sort:'gap',kind:'all',side:'all',chance:0,rate:0,gap:-10,lo
 const PAGE=30;
 const fresh=()=>({...PRESETS.best,preset:'best',text:'',game:'all',stats:[],weight:Math.round((B?.grading?.trust??.1)*100),started:true});
 let B,byId,store;
-const S={f:fresh(),flips:{},prices:{},slip:[],bets:[],show:PAGE,tab:'board',rows:[],stake:10,payout:''};
+const S={f:fresh(),flips:{},prices:{},slip:[],bets:[],show:PAGE,tab:'best',rows:[],stake:10,payout:'',mine:null,boost:0,bank:500,picks:[],setup:false};
+const BOOSTS=[0,10,20,25,30,33,40,50,100];
 const local={get(k,d){try{return JSON.parse(localStorage.getItem('pf-'+k))??d}catch{return d}},set(k,v){try{localStorage.setItem('pf-'+k,JSON.stringify(v))}catch{}}};
 const pct=x=>Math.round(x*100)+'%',pts=x=>{const v=(x*100).toFixed(1).replace(/^-0\.0$/,'0.0');return(+v>0?'+':'')+v},odd=a=>(a>0?'+':'')+a,money=x=>(x<0?'-$':'$')+Math.abs(x).toFixed(2);
 const parseOdds=t=>{const v=parseInt(String(t).replace(/[^\d-]/g,''),10);return Math.abs(v)>=100?v:null};
@@ -179,7 +184,7 @@ function openSheet(id){
   const sp=E.splits(r,outFor(r.p.team)),ladder=S.rows.filter(x=>x.p.id===r.p.id&&x.stat===r.stat&&x.side===r.side).sort((a,b)=>a.k-b.k);
   $('sheetbody').innerHTML=`<div class="top"><div><h2>${esc(r.p.name)}</h2><p>${esc(pick(r))}, ${esc(r.p.team)} ${r.p.home?'vs':'at'} ${esc(r.p.opp)}</p></div><button data-close>Close</button></div>
 <div class="stats"><div><div class="big">${pct(r.chance)}</div><small>our chance</small></div><div><div class="big">${pct(r.need)}</div><small>needed at ${odd(r.price)}</small></div><div><div class="big ${r.gap>0?'up':''}">${pts(r.gap)}</div><small>gap in points</small></div></div>
-<p class="s">Stats alone say ${pct(r.stats)}.${r.fair==null?'':` The book's own fair number is about ${pct(r.fair)}.`} Fair price at our chance: ${odd(E.american(1/r.chance))}.</p>
+<p class="s">Stats alone say ${pct(r.stats)}.${r.fair==null?'':` ${B.market?'The books together say':"The book's own fair number is"} about ${pct(r.fair)}.`} Fair price at our chance: ${odd(E.american(1/r.chance))}.</p>
 ${far(r)?'<p class="note warn">The stats and the book are far apart. That usually means a role change or news the stats have not caught up with, so the book is getting most of the say here.</p>':''}
 <label>Price in your app<div class="row"><input id="myprice" style="flex:2" inputmode="text" value="${odd(r.price)}"><button data-setprice="${r.id}">Update</button></div></label>
 <div><h3>Why</h3><p style="margin:8px 0">Stats project ${r.proj.mean.toFixed(1)} ${NAMES[r.stat]}. Season average is ${(r.values.reduce((a,b)=>a+b,0)/r.n).toFixed(1)}.</p><ul>${reasons(r).map(t=>`<li>${esc(t)}</li>`).join('')||'<li>Nothing unusual about tonight.</li>'}</ul></div>
@@ -220,8 +225,50 @@ function track(legs,price,chance){
   const b={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),at:Date.now(),date:B.date,stake:+S.stake||10,price,chance:+chance.toFixed(4),status:'open',legs:legs.map(r=>({pid:r.p.id,name:r.p.name,game:r.p.game,stat:r.stat,k:r.k,side:r.side}))};
   store.save(b).then(()=>toast('Added to My bets')).catch(()=>toast('Could not save that bet. Try again.'));
 }
-const draw=()=>({board:drawBoard,parlay:drawParlay,lineups:drawLineups,bets:drawBets})[S.tab]();
-function go(t){S.tab=t;for(const s of['board','parlay','lineups','bets'])$(s).hidden=s!==t;for(const b of $('tabs').children)b.setAttribute('aria-pressed',b.dataset.tab===t);draw();scrollTo(0,0)}
+const M=()=>B.market;
+const line=x=>`${x.side==='over'?'Over':'Under'} ${x.line} ${NAMES[x.stat]}`;
+const am=d=>odd(E.american(d));
+const shortDay=d=>new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'});
+const when=g=>new Date(g.tip).toLocaleDateString('en-US',{weekday:'short',timeZone:'America/New_York'})+' '+clock(g);
+function bestList(){
+  const o={venues:new Set(S.mine),boost:S.boost/100,now:Date.now()};
+  return S.boost?E.boostPicks(M(),o).slice(0,12):E.bestPicks(M(),o);
+}
+function bestCard(x){
+  const g=M().games.find(g=>g.id===x.game),[name,team]=M().players[x.pid],home=team===g.home,row=S.rows.find(r=>r.id===[x.pid,x.stat,x.k,x.side].join('|'));
+  return `<article class="card"><div class="top"><div><div class="pick">${esc(line(x))}</div><div><b>${esc(name)}</b></div><small>${esc(team)} ${home?'vs':'at'} ${esc(home?g.away:g.home)}, ${when(g)}</small></div><div class="side"><div class="price">${am(x.raw)}</div><small class="book">${esc(x.venue[1])}</small></div></div>
+<div><div class="meter"><i style="width:${x.chance*100}%"></i><b style="left:${x.need*100}%"></b></div><div class="meta" style="margin-top:7px"><span><b>${pct(x.chance)}</b> chance</span><span>needs ${pct(x.need)}</span><span class="gap up">${pts(x.value)}% value</span></div></div>
+<p class="s">Going by ${x.others} other books, a fair price is ${am(1/x.chance)}. ${S.boost?`With the boost this pays ${am(x.odds)}.`:`Skip it if you see worse than ${am(x.floor)}.`}</p>
+<div class="row">${row?`<button data-open="${row.id}">Details</button>`:''}<button class="main" data-best="${esc(x.id)}">Track ${money(E.stakeFor(x,S.bank)).replace('.00','')}</button></div></article>`;
+}
+function record(){
+  const r=M().record.under,done=M().recent;
+  if(!r.bets)return `<p>No graded picks yet. ${r.open?`${r.open} are waiting on results.`:'The first ones get written down with the next early prices.'} Every pick is saved at the price it had, and none are ever removed.</p>`;
+  return `<div class="stats"><div><div class="big">${r.won}-${r.bets-r.won}</div><small>since ${shortDay(r.since)}</small></div><div><div class="big ${r.profit>0?'up':''}">${(r.profit>0?'+':'')+r.profit.toFixed(1)}</div><small>units, betting 1 each</small></div><div><div class="big">${(r.close==null?'-':pts(r.close)+'%')}</div><small>better than closing prices</small></div></div>
+<p class="s">The true return is likely between ${pts(r.range[0])}% and ${pts(r.range[1])}% per dollar. ${r.range[0]>0?'The whole range is above zero.':'That range still includes losing, so it is not proven yet.'}</p>
+<details><summary>Latest graded picks</summary>${done.map(([d,n,st,l,b,o,a,w])=>`<div class="leg"><div><b>${esc(n)}</b> under ${l} ${NAMES[st]}<br><small>${shortDay(d)}, ${esc(b)} ${am(o)}, finished with ${a}</small></div><span class="gap ${w>0?'up':''}">${w>0?'Won':'Lost'}</span></div>`).join('')}</details>`;
+}
+function drawBest(){
+  if(!M()){$('best').innerHTML='<h2>Best bets</h2><p class="note">Not switched on yet. This page compares six or more sportsbooks at once, so it needs a free price key. The steps are in the project\'s README.</p>';return}
+  const list=S.picks=bestList(),names=M().feeds.map(f=>f.name+(f.error?` (${f.error})`:'')).join(', ');
+  $('best').innerHTML=`<h2>${S.boost?`Best use of a ${S.boost}% boost`:'Best bets'}</h2><p>${S.boost?'A profit boost is worth the most on these lines. Check its limits first: lowest odds, largest stake, and which bets count.':'One book is out of step with the others on these. The rest of the market says the under is more likely than this price does.'}</p>
+<details id="setup" ${S.setup?'open':''}><summary>${S.mine.length} of ${M().venues.length} apps, ${S.boost?S.boost+'% boost':'no boost'}, $${S.bank} set aside</summary><fieldset><legend>Apps you use</legend><div class="chips">${M().venues.map(v=>`<button data-venue="${v[0]}" aria-pressed="${S.mine.includes(v[0])}">${esc(v[1])}</button>`).join('')}</div></fieldset>
+<div class="grid"><label>Profit boost<select id="boost">${BOOSTS.map(b=>`<option value="${b}" ${b===S.boost?'selected':''}>${b?b+'%':'None'}</option>`).join('')}</select></label><label>Money set aside for betting<input id="bank" type="number" min="10" step="10" inputmode="decimal" value="${S.bank}"></label></div></details>
+<div id="bestcards" class="grid" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))">${list.map(bestCard).join('')||`<p class="note">Nothing clears the bar right now. Picks show up the night before and in the morning. Within ${M().rules.cutoff[0]} hours of tip-off sportsbook prices stopped paying in our tests, so they drop off this list.</p>`}</div>
+<p class="s">Prices collected ${new Date(M().taken).toLocaleString('en-US',{weekday:'long',hour:'numeric',minute:'2-digit',timeZone:'America/New_York'})} ET, from ${esc(names)}. They move, so check your app before betting.</p>
+<h3 style="margin-top:10px">Paper record</h3>${record()}
+<details open><summary>How sure are we?</summary>
+<p>We replayed this season with real prices. Each day was judged using only what was known before it.</p>
+<ul class="list"><li><b>This season:</b> 1,101 under picks from November 8 to December 20 returned 4.0% per dollar. The likely range is -2% to +10%, so it is promising but not proven. A typical sportsbook prop loses 6.6%.</li>
+<li><b>Against closing prices:</b> the same picks were 4.8% better than the last prices before tip-off (likely range 4.0% to 5.4%). That is the best sign the edge is real.</li>
+<li><b>Earlier seasons:</b> 503 picks from 2023 to 2026 returned 11% (likely range 2% to 20%). Another bettor's model had already filtered those, so read them with care. The gain has shrunk every season.</li>
+<li><b>It has cold spells:</b> December's picks lost 2%. With a true 4% edge, about 3 in 10 people would still be behind after 100 bets.</li>
+<li><b>Overs are left out.</b> Overs that looked just as cheap lost money.</li>
+<li><b>Boosts are the surest gain.</b> A 25% boost on our five best lines each morning returned 17% (likely range 1% to 32%), against 4.5% on an average line.</li></ul>
+<p>Sportsbooks often cut the limits of people who win this way. Novig and ProphetX match bettors with each other instead of betting against you. Never bet money you need.</p></details>`;
+}
+const draw=()=>({best:drawBest,board:drawBoard,parlay:drawParlay,lineups:drawLineups,bets:drawBets})[S.tab]();
+function go(t){S.tab=t;for(const s of['best','board','parlay','lineups','bets'])$(s).hidden=s!==t;for(const b of $('tabs').children)b.setAttribute('aria-pressed',b.dataset.tab===t);draw();scrollTo(0,0)}
 const localStore={note:'Private to you, and saved in this browser.',async save(b){S.bets=[b,...S.bets.filter(x=>x.id!==b.id)];local.set('bets',S.bets);if(S.tab==='bets')drawBets()},async remove(id){S.bets=S.bets.filter(x=>x.id!==id);local.set('bets',S.bets);drawBets()}};
 async function connect(){
   try{const c=self.claude;if(!c?.use)return;const[db,user]=await Promise.all([c.use('db'),c.use('user')]);if(!db||!user)return;const id=await user.id();if(!id)return;
@@ -244,6 +291,8 @@ document.addEventListener('click',e=>{
   else if(d.stat){const s=S.f.stats;S.f.stats=s.includes(d.stat)?s.filter(x=>x!==d.stat):[...s,d.stat];S.show=PAGE;syncFilters();save();drawBoard()}
   else if(d.open)openSheet(d.open);
   else if('close'in d)$('sheet').close();
+  else if(d.venue){S.mine=S.mine.includes(d.venue)?S.mine.filter(x=>x!==d.venue):[...S.mine,d.venue];local.set('mine',S.mine);drawBest()}
+  else if(d.best){const x=S.picks.find(p=>p.id===d.best),was=S.stake;S.stake=E.stakeFor(x,S.bank);track([{p:{id:x.pid,name:M().players[x.pid][0],game:x.game},stat:x.stat,k:x.k,side:x.side}],E.american(x.odds),x.chance);S.stake=was}
   else if(d.slip){const r=find(d.slip);if(S.slip.includes(d.slip))S.slip=S.slip.filter(x=>x!==d.slip);else{S.slip=S.slip.filter(x=>!(x.startsWith(r.p.id+'|'+r.stat+'|')));S.slip.push(d.slip);toast('Added to parlay')}drawParlay();draw();if($('sheet').open)openSheet(S.sheet)}
   else if(d.track){const r=find(d.track);track([r],r.price,r.chance)}
   else if('trackparlay'in d){const l=S.slip.map(find);track(l,parseOdds(S.payout)??E.american(l.reduce((t,r)=>t*E.decimal(r.price),1)),l.reduce((t,r)=>t*r.chance,1))}
@@ -260,17 +309,20 @@ $('filters').addEventListener('input',e=>{
   if(!['text','game','weight','started'].includes(k))S.f.preset='';
   if(k==='weight')rescore();S.show=PAGE;labels();save();drawBoard();
 });
+$('best').addEventListener('toggle',e=>{if(e.target.id==='setup')S.setup=e.target.open},true);
+$('best').addEventListener('change',e=>{if(e.target.id==='boost')S.boost=+e.target.value;else if(e.target.id==='bank'){S.bank=Math.max(10,+e.target.value||10);local.set('bank',S.bank)}else return;drawBest()});
 $('parlay').addEventListener('change',e=>{if(e.target.id==='stake')S.stake=Math.max(0,+e.target.value||0);if(e.target.id==='payout')S.payout=e.target.value;drawParlay()});
 $('bets').addEventListener('change',e=>{const d=e.target.dataset,b=S.bets.find(x=>x.id===(d.result||d.stake));if(!b)return;store.save({...b,...(d.result?{status:e.target.value}:{stake:Math.max(0,+e.target.value||0)})}).catch(()=>toast('Could not save that change'))});
 store=localStore;
 fetch('data.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw Error(r.status);return r.json()}).then(j=>{
   B=j;byId=new Map(B.players.map(p=>[p.id,p]));
-  const old=local.get('filters2',null);S.f=fresh();if(old)S.f={...S.f,...old,text:'',game:'all',weight:S.f.weight};S.flips=local.get('flips-'+B.date,{});S.bets=local.get('bets',[]);
+  const old=local.get('filters2',null);S.f=fresh();if(old)S.f={...S.f,...old,text:'',game:'all',weight:S.f.weight};S.flips=local.get('flips-'+B.date,{});S.bets=local.get('bets',[]);S.bank=local.get('bank',500);
+  if(M()){const all=M().venues.map(v=>v[0]);S.mine=local.get('mine',all).filter(v=>all.includes(v))}
   const day=new Date(B.date+'T12:00:00').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'});
   $('title').textContent=day.split(',')[0]+"'s props";$('lead').textContent=`${day.split(', ')[1]}. ${B.games.length} games, ${B.lines.length.toLocaleString()} lines.`;$('pricenote').textContent=B.oddsNote;
   if(B.grading)$('trustnote').textContent=`How much the stats count is learned from graded results: ${Math.round(B.grading.trust*100)}% today, the lowest it goes, after ${B.grading.lines.toLocaleString()} lines over ${B.grading.nights} nights.`.replace(', the lowest it goes',B.grading.trust>.1?'':', the lowest it goes');$('f-game').innerHTML='<option value="all">All games</option>'+B.games.map(g=>`<option value="${g.id}">${esc(g.away)} at ${esc(g.home)}, ${clock(g)}</option>`).join('');
   $('f-stats').innerHTML=B.stats.filter(s=>B.lines.some(l=>l[1]===s)).map(s=>`<button data-stat="${s}" style="flex:none">${NAMES[s]}</button>`).join('');
-  rescore();syncFilters();drawParlay();draw();connect();
+  rescore();syncFilters();drawParlay();go(M()?'best':'board');connect();
 }).catch(e=>{$('lead').textContent='The board did not load. Refresh to try again.';console.error(e)});
 addEventListener('claude:export',e=>e.detail.setRows('#cards',visible().map(r=>({Player:r.p.name,Bet:pick(r),Price:odd(r.price),Chance:pct(r.chance),Needs:pct(r.need),Gap:pts(r.gap),Season:`${r.hits} of ${r.n}`}))));
 }

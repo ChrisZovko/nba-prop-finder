@@ -1,17 +1,13 @@
-"""Collect prop prices from free and paid feeds into one simple shape.
+"""Read ESPN's public feed of DraftKings prices, no key needed.
 
-Two sources are supported:
-  * ESPN's public feed (DraftKings prices, no key needed)
-  * The Odds API (many books, needs ODDS_API_KEY in the environment)
+Prices from many books at once come from feeds.py.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
 import unicodedata
-import urllib.parse
 import urllib.request
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
@@ -19,7 +15,6 @@ from typing import Any
 
 ESPN = "https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba"
 ESPN_BOOK_ID = 100
-ODDS_API = "https://api.the-odds-api.com/v4/sports/basketball_nba"
 TIMEOUT_SECONDS = 30
 PAIR_TOTAL_RANGE = (1.0, 1.2)
 SKIP_WORDS = ("half", "quarter", "1st", "2nd", "3rd", "4th", "first")
@@ -37,20 +32,6 @@ GROUPS = {
     frozenset({"PTS", "AST"}): "PA",
     frozenset({"REB", "AST"}): "RA",
     frozenset({"STL", "BLK"}): "STOCKS",
-}
-ODDS_API_MARKETS = {
-    "player_points": "PTS",
-    "player_rebounds": "REB",
-    "player_assists": "AST",
-    "player_threes": "FG3M",
-    "player_steals": "STL",
-    "player_blocks": "BLK",
-    "player_turnovers": "TOV",
-    "player_points_rebounds_assists": "PRA",
-    "player_points_rebounds": "PR",
-    "player_points_assists": "PA",
-    "player_rebounds_assists": "RA",
-    "player_blocks_steals": "STOCKS",
 }
 
 
@@ -87,9 +68,12 @@ def stat_from_name(name: str) -> str | None:
     return GROUPS.get(frozenset(found))
 
 
-def get_json(url: str) -> tuple[Any, dict[str, str]]:
+def get_json(
+    url: str, extra: dict[str, str] | None = None
+) -> tuple[Any, dict[str, str]]:
     """Download JSON and return it with the response headers."""
-    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5"})
+    headers = {"User-Agent": "Mozilla/5"} | (extra or {})
+    request = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as reply:
         return json.load(reply), dict(reply.headers)
 
@@ -178,60 +162,6 @@ def clean_name(name: str) -> str:
     plain = "".join(c for c in plain if not unicodedata.combining(c)).lower()
     plain = re.sub(r"\b(jr|sr|ii|iii|iv)\b\.?", "", plain)
     return re.sub(r"[^a-z]", "", plain)
-
-
-def parse_odds_api(
-    event: dict, game_id: int, ids: dict[str, int]
-) -> list[Price]:
-    """Turn one Odds API event into prices, keeping every book."""
-    prices: list[Price] = []
-    for book in event.get("bookmakers", []):
-        sides: dict[tuple, dict[str, int]] = {}
-        for market in book.get("markets", []):
-            stat = ODDS_API_MARKETS.get(
-                market["key"].removesuffix("_alternate")
-            )
-            for outcome in market.get("outcomes", []):
-                pid = ids.get(clean_name(outcome.get("description", "")))
-                point = outcome.get("point")
-                if stat is None or pid is None or point is None:
-                    continue
-                key = (pid, stat, int(float(point) + 0.5))
-                sides.setdefault(key, {})[outcome["name"]] = int(
-                    outcome["price"]
-                )
-        prices += [
-            Price(
-                game_id,
-                *key,
-                side.get("Over"),
-                side.get("Under"),
-                book["title"],
-            )
-            for key, side in sides.items()
-        ]
-    return prices
-
-
-def fetch_odds_api(
-    event_id: str, game_id: int, ids: dict[str, int], books: str
-) -> tuple[list[Price], str]:
-    """Download one event's props. Returns prices and credits left."""
-    markets = list(ODDS_API_MARKETS)
-    markets += [
-        f"{m}_alternate" for m in markets if m != "player_blocks_steals"
-    ]
-    query = urllib.parse.urlencode(
-        {
-            "apiKey": os.environ["ODDS_API_KEY"],
-            "markets": ",".join(markets),
-            "bookmakers": books,
-            "oddsFormat": "american",
-        }
-    )
-    event, headers = get_json(f"{ODDS_API}/events/{event_id}/odds?{query}")
-    left = headers.get("x-requests-remaining", "unknown")
-    return parse_odds_api(event, game_id, ids), left
 
 
 def save(prices: list[Price], path: str) -> None:

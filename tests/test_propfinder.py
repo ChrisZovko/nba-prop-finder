@@ -2,37 +2,17 @@
 
 from __future__ import annotations
 
-import json
-import subprocess
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import ROOT, run_js
 
 from propfinder import board, boost, grade, model, odds, wide
 from propfinder.features import BASE_STATS, COMBOS, STATS, build_rows
 
-ROOT = Path(__file__).resolve().parent.parent
-ENGINE = ROOT / "web" / "engine.js"
 MODELS = model.load(str(ROOT / "params.json"))
-
-
-def run_js(body: str, payload: object) -> object:
-    """Run a snippet against the site's scoring engine."""
-    script = (
-        f"const E=require({json.dumps(str(ENGINE))});"
-        "const d=JSON.parse(require('fs').readFileSync(0));"
-        f"process.stdout.write(JSON.stringify((()=>{{{body}}})()))"
-    )
-    done = subprocess.run(
-        ["node", "-e", script],
-        input=json.dumps(payload),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return json.loads(done.stdout)
 
 
 def fake_season(days: int = 24) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -183,31 +163,9 @@ def test_espn_pairs_and_alternates() -> None:
     ]
 
 
-def test_odds_api_alternates_and_names() -> None:
-    """Accents and suffixes still match, and alternates share a stat."""
-    event = {
-        "bookmakers": [
-            {
-                "title": "FanDuel",
-                "markets": [
-                    {
-                        "key": "player_points_alternate",
-                        "outcomes": [
-                            {
-                                "name": "Over",
-                                "description": "Luka Dončić",
-                                "price": -250,
-                                "point": 24.5,
-                            }
-                        ],
-                    }
-                ],
-            }
-        ]
-    }
-    ids = {odds.clean_name("Luka Doncic"): 3945274}
-    found = odds.parse_odds_api(event, 9, ids)
-    assert found == [odds.Price(9, 3945274, "PTS", 25, -250, None, "FanDuel")]
+def test_names_match_across_feeds() -> None:
+    """Accents and suffixes do not get in the way."""
+    assert odds.clean_name("Luka Dončić") == odds.clean_name("Luka Doncic")
     assert odds.clean_name("Jaime Jaquez Jr.") == "jaimejaquez"
 
 
@@ -267,7 +225,12 @@ def test_grading_uses_the_last_price_before_tip(tmp_path: Path) -> None:
         price = odds.Price(game, pid, "PTS", target, -110, -110, "X")
         moment = (tip + pd.Timedelta(hours=hours)).to_pydatetime()
         grade.write_snapshot(
-            tmp_path, moment, date, [price], {str(pid): {"PTS": 5.0}}
+            tmp_path,
+            moment,
+            date,
+            [price],
+            {str(pid): {"PTS": 5.0}},
+            {game: tip.isoformat()},
         )
     graded = grade.update(tmp_path, games, schedule, MODELS)
     assert list(graded.target) == [6]

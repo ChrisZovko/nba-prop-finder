@@ -2,9 +2,9 @@ name: Refresh board
 on:
   workflow_dispatch:
   schedule:
-    # Every half hour from 11 AM to 11 PM Eastern (UTC, standard time).
-    - cron: "7,37 16-23 * * *"
-    - cron: "7,37 0-4 * * *"
+    # Every half hour from 7 AM to 1 AM Eastern (UTC, standard time).
+    - cron: "7,37 12-23 * * *"
+    - cron: "7,37 0-5 * * *"
 permissions:
   contents: write
   pages: write
@@ -23,13 +23,14 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m propfinder.refresh
         env:
+          PROPLINE_KEY: ${{ secrets.PROPLINE_KEY }}
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
-      - name: Keep the price archive
+      - name: Keep the prices, the paper record and what was learned
         run: |
           git config user.name "prop finder"
           git config user.email "actions@users.noreply.github.com"
-          git add archive
-          git diff --cached --quiet || (git commit -m "Archive prices" && git pull --rebase --autostash && git push)
+          git add archive market.json
+          git diff --cached --quiet || (git commit -m "Save prices and results" && git pull --rebase --autostash && git push)
       - name: Load the newest code in every browser
         run: sed -i "s/engine.js\"/engine.js?v=${GITHUB_SHA::8}\"/" web/index.html
       - uses: actions/configure-pages@v5

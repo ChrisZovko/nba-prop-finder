@@ -41,6 +41,7 @@ MIN_LADDER = 40
 MIN_SPREAD = 1.03
 LONG_SHOTS = (0.05, 0.35)
 FAVORITES = (0.65, 0.95)
+SNAPSHOT_HOURS = 3
 
 
 def book_mean(price: Price, spread: float) -> float | None:
@@ -107,36 +108,70 @@ def match_ladders(
     return out
 
 
+def _started(tip: str, now: datetime) -> bool:
+    """Whether a game has tipped off."""
+    return pd.Timestamp(now) >= pd.Timestamp(tip)
+
+
 def write_snapshot(
     folder: Path,
     now: datetime,
     date: str,
     prices: list[Price],
     projections: dict[str, dict[str, float]],
+    tips: dict[int, str],
 ) -> None:
-    """Save the prices and projections seen at one moment."""
+    """Keep the last two-sided prices seen before each game started.
+
+    One file per day. It is rewritten only when a game is close, so the
+    archive stays small.
+    """
     folder.mkdir(parents=True, exist_ok=True)
-    body = {
-        "date": date,
-        "taken": now.isoformat(),
-        "projections": projections,
-        "prices": [list(vars(p).values()) for p in prices],
-    }
-    path = folder / f"{date}_{now:%m%d%H%M}.json.gz"
-    text = json.dumps(body, separators=(",", ":"))
+    path = folder / f"{date}_last.json.gz"
+    saved = (
+        json.loads(gzip.decompress(path.read_bytes()))
+        if (path.exists())
+        else {}
+    )
+    soon = pd.Timestamp(now) + pd.Timedelta(hours=SNAPSHOT_HOURS)
+    for game, tip in tips.items():
+        if _started(tip, now):
+            continue
+        if str(game) in saved and pd.Timestamp(tip) > soon:
+            continue
+        mine = [
+            p
+            for p in prices
+            if p.game_id == game and None not in (p.over, p.under)
+        ]
+        players = {str(p.pid) for p in mine}
+        saved[str(game)] = {
+            "taken": now.isoformat(),
+            "projections": {
+                pid: row for pid, row in projections.items() if pid in players
+            },
+            "prices": [list(vars(p).values()) for p in mine],
+        }
+    text = json.dumps(saved, separators=(",", ":"))
     path.write_bytes(gzip.compress(text.encode("utf-8"), mtime=0))
 
 
+def _looks(path: Path) -> list[dict]:
+    """Read a file's scans. Older files hold a single scan each."""
+    body = json.loads(gzip.decompress(path.read_bytes()))
+    return [body] if "prices" in body else list(body.values())
+
+
 def _last_look(paths: list[Path], tips: dict[int, pd.Timestamp]) -> dict:
-    """Keep each line as it stood in the last snapshot before tip-off."""
+    """Keep each line as it stood in the last scan before tip-off."""
     latest: dict[tuple, tuple[Price, float]] = {}
-    for path in sorted(paths):
-        body = json.loads(gzip.decompress(path.read_bytes()))
-        taken = pd.Timestamp(body["taken"])
-        for row in body["prices"]:
+    looks = [look for path in paths for look in _looks(path)]
+    for look in sorted(looks, key=lambda b: pd.Timestamp(b["taken"])):
+        taken = pd.Timestamp(look["taken"])
+        for row in look["prices"]:
             price = Price(*row)
             tip = tips.get(price.game_id)
-            mean = body["projections"].get(str(price.pid), {}).get(price.stat)
+            mean = look["projections"].get(str(price.pid), {}).get(price.stat)
             if tip is None or taken >= tip or mean is None:
                 continue
             if price.under is not None and price.over is not None:
@@ -186,7 +221,7 @@ def update(
     graded = pd.read_csv(ledger, dtype={"date": str})
     done = set(graded.date)
     by_day: dict[str, list[Path]] = {}
-    for path in folder.glob("*.json.gz"):
+    for path in folder.glob("2*.json.gz"):
         by_day.setdefault(path.name[:10], []).append(path)
     for date, paths in sorted(by_day.items()):
         today = schedule[schedule.game_date.astype(str) == date]
