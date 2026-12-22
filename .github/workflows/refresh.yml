@@ -7,8 +7,9 @@ on:
     paths-ignore: ["archive/**", "rules.json", "README.md"]
   schedule:
     # Every half hour from 7 AM to 1 AM Eastern (UTC, standard time).
-    - cron: "13,43 12-23 * * *"
-    - cron: "13,43 0-5 * * *"
+    # GitHub runs this for whoever changed the next line last, so that has
+    # to be someone with rights in this repository.
+    - cron: "13,47 0-5,12-23 * * *"
 permissions:
   contents: write
   pages: write
