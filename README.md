@@ -91,9 +91,11 @@ Tested on real prices, judging each day with only what was known before it:
 
 It is promising, not proven. The first range still includes losing. The older
 picks had already been filtered by another bettor's model. The return has
-fallen every season. Exchange prices may only be good for small amounts. What did not work: overs, late sportsbook prices, betting
-on our own projection alone, chasing prices after the market moves, arbitrage,
-and Kalshi after its fee.
+fallen every season. Exchange prices may only be good for small amounts.
+
+What did not work: overs, late sportsbook prices, betting on our own
+projection alone, chasing prices after the market moves, arbitrage, and Kalshi
+after its fee.
 
 The main board is a research tool and has shown no edge. On 766 DraftKings
 lines, $1 bets on its 5-point gaps lost $21.51 over 211 bets. How much its
