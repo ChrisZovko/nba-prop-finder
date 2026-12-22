@@ -13,7 +13,7 @@ market.json. New days are added to it as they finish.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -46,7 +46,7 @@ BALANCED = (0.25, 0.75)
 BOOK_CUT = (-0.02, 0.20)
 FULL_LINE_SHARE = 0.9944
 LIMITS = {"book": 0.3, "lean": 0.35, "sum": 0.1, "opp": 0.3, "move": 0.15}
-NIGHT_HOURS = 12.0
+NIGHT_HOURS = 14.0
 CURVE_PEAK = 0.4
 MIN_MEAN = 0.05
 FEWEST_OTHERS = 3
@@ -262,9 +262,14 @@ def price_up(quote: Quote, middle: Middle) -> list[Pick]:
 
 
 def in_time(book: str, hours: float) -> bool:
-    """Late sportsbook prices have not paid, so stop hours before."""
+    """Game-day prices, stopping before the late ones that never paid."""
     kind = "exchange" if book in EXCHANGES else "book"
-    return hours >= CUTOFF_HOURS[kind]
+    return CUTOFF_HOURS[kind] <= hours < NIGHT_HOURS
+
+
+def night_before(_: str, hours: float) -> bool:
+    """Prices from the evening before, which are only tracked on paper."""
+    return hours >= NIGHT_HOURS
 
 
 def best_picks(
@@ -272,6 +277,7 @@ def best_picks(
     market: dict[Key, Middle],
     hours: dict[int, float],
     side: str = "under",
+    when: Callable[[str, float], bool] = in_time,
 ) -> list[Pick]:
     """The day's picks: one per player, at most three per game."""
     found = [
@@ -279,7 +285,7 @@ def best_picks(
         for q in quotes
         if q.book in VENUES
         and (q.game_id, q.pid, q.stat) in market
-        and in_time(q.book, hours[q.game_id])
+        and when(q.book, hours[q.game_id])
         for pick in price_up(q, market[(q.game_id, q.pid, q.stat)])
         if pick.side == side and pick.value >= MIN_VALUE
     ]

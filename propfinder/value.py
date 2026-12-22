@@ -11,6 +11,7 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import product
 from pathlib import Path
 
 import pandas as pd
@@ -167,9 +168,9 @@ def scan(
     )
     when = paper.Moment(now, slate.dates, hours)
     names = season.names()
-    for side in SIDES:
-        picks = market.best_picks(quotes, found, hours, side)
-        plain = {pid: name for pid, (name, _) in names.items()}
+    plain = {pid: name for pid, (name, _) in names.items()}
+    for side, timing in product(SIDES, (market.in_time, market.night_before)):
+        picks = market.best_picks(quotes, found, hours, side, timing)
         log = paper.add_picks(log, picks, plain, when)
     paper.save_scan(files.archive, found, when)
     log.to_csv(files.log, index=False)
@@ -214,6 +215,7 @@ def describe(
             "value": market.MIN_VALUE,
             "others": market.FEWEST_OTHERS,
             "game": market.PER_GAME,
+            "night": market.NIGHT_HOURS,
             "cutoff": [
                 market.CUTOFF_HOURS["book"],
                 market.CUTOFF_HOURS["exchange"],

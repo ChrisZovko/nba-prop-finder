@@ -172,8 +172,10 @@ def test_a_book_out_of_step_is_flagged() -> None:
     picks = market.best_picks(quotes, found, {1: 10.0})
     assert [(p.quote.book, p.side) for p in picks] == [("betrivers", "under")]
     assert picks[0].chance > 0.55
-    late = market.best_picks(quotes, found, {1: 4.0})
-    assert not late
+    assert not market.best_picks(quotes, found, {1: 4.0})
+    assert not market.best_picks(quotes, found, {1: 20.0})
+    early = market.night_before
+    assert market.best_picks(quotes, found, {1: 20.0}, "under", early)
 
 
 def test_a_pick_needs_three_other_books() -> None:
@@ -249,8 +251,9 @@ def scan_day(folder: Path, hours: float, line: float) -> pd.DataFrame:
     found = market.read_market(quotes, {}, {1: hours}, SETTINGS)
     when = paper.Moment(NOW, {1: "2026-12-22"}, {1: hours})
     log = paper.read_log(folder / "paper.csv")
-    picks = market.best_picks(quotes, found, {1: hours})
-    log = paper.add_picks(log, picks, {1: "One"}, when)
+    for timing in (market.in_time, market.night_before):
+        picks = market.best_picks(quotes, found, {1: hours}, "under", timing)
+        log = paper.add_picks(log, picks, {1: "One"}, when)
     paper.save_scan(folder, found, when)
     log.to_csv(folder / "paper.csv", index=False)
     return log
@@ -258,7 +261,7 @@ def scan_day(folder: Path, hours: float, line: float) -> pd.DataFrame:
 
 def test_paper_record_keeps_the_first_price(tmp_path: Path) -> None:
     """Picks are written once, capped per game, and graded twice."""
-    assert len(scan_day(tmp_path, 14.0, 22.5)) == market.PER_GAME
+    assert len(scan_day(tmp_path, 13.0, 22.5)) == market.PER_GAME
     log = scan_day(tmp_path, 8.0, 23.5)
     assert len(log) == market.PER_GAME
     assert set(log.line) == {22.5}
@@ -272,6 +275,14 @@ def test_paper_record_keeps_the_first_price(tmp_path: Path) -> None:
     assert done.loc[1, "close_value"] > 0.02
     record = paper.summary(done.reset_index(), "under")
     assert (record["bets"], record["won"], record["open"]) == (2, 1, 0)
+
+
+def test_night_before_picks_are_kept_apart(tmp_path: Path) -> None:
+    """They are saved, but do not count in the record on the site."""
+    scan_day(tmp_path, 20.0, 22.5)
+    log = scan_day(tmp_path, 8.0, 23.5)
+    assert log.window.value_counts().to_dict() == {"night": 3, "morning": 3}
+    assert paper.summary(log, "under")["open"] == 3
 
 
 def test_a_day_is_learned_once(tmp_path: Path) -> None:

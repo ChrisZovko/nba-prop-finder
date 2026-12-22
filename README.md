@@ -68,10 +68,11 @@ feed is undocumented and could change without notice.
    move, toward the sharper books and a little toward our own projection.
 3. Allow for overs costing about 1 to 2 points more than they should.
 4. Flag an under when a price returns at least 3% on that basis. Keep one
-   pick per player and three per game. Stop five hours before tip-off, or
-   two hours on the exchanges.
+   pick per player and three per game. Use game-day prices only, and stop
+   five hours before tip-off, or two hours on the exchanges.
 
 Every pick goes into `archive/paper.csv` at the price it had when first seen.
+Picks from the night before are saved there too, but not shown on the site.
 It is graded against the result and against the last prices before tip-off.
 Finished days are added to `market.json`, so the rule keeps learning.
 

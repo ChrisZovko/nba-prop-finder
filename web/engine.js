@@ -236,11 +236,11 @@
     });
   }
 
-  /* The tested rule: unders that clear the value bar, early enough. */
+  /* The tested rule: game-day unders that clear the value bar early enough. */
   function bestPicks(m, opts) {
     const side = opts.side || 'under';
     return spreadOut(priceMarket(m, opts).filter(p =>
-      p.side === side && p.value >= m.rules.value && p.hours >= m.rules.cutoff[p.venue[2]]), m.rules.game);
+      p.side === side && p.value >= m.rules.value && p.hours >= m.rules.cutoff[p.venue[2]] && p.hours < m.rules.night), m.rules.game);
   }
 
   /* Where a profit boost is worth the most, over or under. */

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import gzip
 import json
+from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -50,7 +51,8 @@ COLUMNS = (
     "profit",
 )
 NUMBERS = ("close_value", "actual", "profit")
-EARLY, LATE = ("night", "morning"), "late"
+NIGHT, MORNING, LATE = "night", "morning", "late"
+EARLY = (NIGHT, MORNING)
 LATE_HOURS = 3.0
 FEWEST_BOOKS = 3
 BIGGEST_MOVE = 0.4
@@ -70,8 +72,8 @@ class Moment:
 def window(hours: float) -> str:
     """Name the part of the day a price came from."""
     if hours >= NIGHT_HOURS:
-        return "night"
-    return "morning" if hours >= LATE_HOURS else LATE
+        return NIGHT
+    return MORNING if hours >= LATE_HOURS else LATE
 
 
 def read_log(path: Path) -> pd.DataFrame:
@@ -85,23 +87,29 @@ def read_log(path: Path) -> pd.DataFrame:
 def add_picks(
     log: pd.DataFrame, picks: list[Pick], names: dict[int, str], when: Moment
 ) -> pd.DataFrame:
-    """Write down new picks, still at most three per game and side."""
-    seen = {(r.game_id, r.pid, r.side) for r in log.itertuples()}
-    count = log.groupby(["game_id", "side"]).size().to_dict()
+    """Write down new picks, still at most three per game and side.
+
+    Picks from the night before are counted apart from game-day ones.
+    """
+    past = [
+        (r.game_id, r.side, r.window == NIGHT, r.pid) for r in log.itertuples()
+    ]
+    seen, count = set(past), Counter(row[:3] for row in past)
     rows = []
     for pick in picks:
         q = pick.quote
-        game = (q.game_id, pick.side)
-        if (q.game_id, q.pid, pick.side) in seen:
+        part = window(when.hours[q.game_id])
+        game = (q.game_id, pick.side, part == NIGHT)
+        if (*game, q.pid) in seen:
             continue
-        if count.get(game, 0) >= PER_GAME:
+        if count[game] >= PER_GAME:
             continue
-        count[game] = count.get(game, 0) + 1
+        count[game] += 1
         rows.append(
             {
                 "date": when.dates[q.game_id],
                 "flagged": when.now.isoformat(timespec="minutes"),
-                "window": window(when.hours[q.game_id]),
+                "window": part,
                 "hours": round(when.hours[q.game_id], 1),
                 "game_id": q.game_id,
                 "pid": q.pid,
@@ -251,9 +259,14 @@ def _range(done: pd.DataFrame) -> list[float]:
     return [round(float(low), 4), round(float(high), 4)]
 
 
+def shown(log: pd.DataFrame, side: str) -> pd.DataFrame:
+    """The picks the site put forward, without the night-before ones."""
+    return log[(log.side == side) & (log.window != NIGHT)]
+
+
 def summary(log: pd.DataFrame, side: str) -> dict:
     """The record so far, for the site."""
-    mine = log[log.side == side]
+    mine = shown(log, side)
     done = mine[mine.profit.notna() & mine.actual.notna()]
     out: dict = {"bets": len(done), "open": int(mine.profit.isna().sum())}
     if len(done):
@@ -271,7 +284,8 @@ def summary(log: pd.DataFrame, side: str) -> dict:
 
 def recent(log: pd.DataFrame, side: str) -> list[list]:
     """The newest graded picks, for the site."""
-    done = log[(log.side == side) & log.actual.notna()].tail(RECENT)
+    mine = shown(log, side)
+    done = mine[mine.actual.notna()].tail(RECENT)
     return [
         [
             r.date,
